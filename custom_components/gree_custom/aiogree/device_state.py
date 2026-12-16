@@ -104,7 +104,9 @@ class DeviceState:
         """Set the pending state value of a property."""
         if self.supports(prop):
             _LOGGER.debug("[%s] Setting property %s: %d", self._device_id, prop, value)
-            self._pending[prop] = value
+            # A plain int, so an enum such as FanSpeed does not show in the
+            # Set Pack log as <FanSpeed.auto: 0>.
+            self._pending[prop] = int(value)
         else:
             _LOGGER.error(
                 "[%s] Property %s is unsupported on this device", self._device_id, prop
@@ -122,6 +124,23 @@ class DeviceState:
     def clear_pending(self) -> None:
         """Clear the pending state."""
         self._pending.clear()
+
+    def drop_pending(self, sent: Mapping[GreeProp, int]) -> None:
+        """Remove the pending values that were sent.
+
+        A push waits on the network for a long time, and a new value can be
+        set meanwhile. A prop whose pending value differs from the sent one is
+        such a newer value, so it stays.
+        """
+        for prop, value in sent.items():
+            if self._pending.get(prop) == value:
+                del self._pending[prop]
+
+    def restore_pending(self, values: Mapping[GreeProp, int]) -> None:
+        """Put values back in pending, unless a newer value is pending."""
+        for prop, value in values.items():
+            if prop not in self._pending:
+                self.set(prop, value)
 
     #
     # Held values
