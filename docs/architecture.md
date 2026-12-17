@@ -18,7 +18,7 @@ No Home Assistant imports here.
 | `device_api_client.py` | `DeviceApiClient`. Holds the transport and the controller MAC of one device. Binds through the transport and reads the key and cipher from it, so it does not keep its own. Runs the property queries. |
 | `device_state.py` | `DeviceState`. Raw values, pending values, info values, which props are polled. |
 | `helpers.py` | Encrypt and decrypt packs, temperature math, `TempOffsetResolver`, `redact_str`, `chunked`. |
-| `const.py` | Protocol constants: `MAX_PACK_SIZE`, `MIN_PACK_PROPS`, `STATUS_CANARY_PROP`, `PROBE_TIMEOUT`, `STATUS_CANARY_PROP_MAX_REQUESTS`, temperature and humidity ranges. |
+| `const.py` | Protocol constants: `MAX_PACK_SIZE`, `MIN_PACK_PROPS`, `STATUS_CANARY_PROP`, `PROBE_TIMEOUT`, `PROBE_TIMEOUT_LOCAL`, `STATUS_CANARY_PROP_MAX_REQUESTS`, temperature and humidity ranges. |
 | `errors.py` | Exceptions. `GreeConnectionError` means no answer. `GreeProtocolError` means a bad answer. `GreeBindingError` means the key exchange failed. |
 
 ## Home Assistant layer
@@ -74,6 +74,9 @@ reference counting rather than on the code saying what it means.
 5. `DeviceState.apply_capabilities()`, at the end of step 4. It records what the device answered as the detected set, then drops from the poll list every prop that is not in the capabilities. See [Detection and capabilities](#detection-and-capabilities).
 
 After that the coordinator calls `fetch_device_status()` every `scan_interval` seconds (default 60).
+
+`async_setup_entry` first makes every device and transport of the entry, then binds them. In an entry without an MQTT transport, the devices of different local controllers bind at the same time, so a slow or offline unit does not hold up the binds of the others (issue 635). The sub-units of one controller share one transport and one bind, so they bind one after another. In an entry with an MQTT transport every device binds one after another, because they share one MQTT connection and the token refresh. Either way the platforms are set up after the last bind, so an offline unit still makes the whole setup wait for its own retries. The coordinators keep the order of the entry.
+
 
 Entities are only created for props the device supports. A device with few features gets few entities. That is by design.
 
