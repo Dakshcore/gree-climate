@@ -17,7 +17,7 @@ The main entity. Its name is the device name.
 | Part | What it does |
 |---|---|
 | HVAC mode | Auto, Cool, Dry, Fan only, Heat, Off. You choose the list at setup. Off turns the unit off, every other mode turns it on. |
-| Target temperature | 16 to 30 degrees C, or 61 to 86 degrees F. Available when Heat, Cool or Auto is in the mode list and the unit has a target temperature. The step is 0.5 in Celsius when **Use half-degrees °C** is on, and 1 otherwise. With the option off, a half degree sent by an automation goes up to the next whole degree. A half degree set with the remote still shows as it is. In Auto mode the unit uses its own factory setting, so a temperature sent with Auto is ignored and logged as a warning. |
+| Target temperature | 16 to 30 degrees C, or 61 to 86 degrees F. Available when Heat, Cool or Auto is in the mode list and the unit has a target temperature. The step is 0.5 in Celsius when **Use half-degrees °C** is on, and 1 otherwise. With the option off, a half degree sent by an automation goes up to the next whole degree. A half degree set with the remote still shows as it is. In Auto mode the target temperature shown is not one you set: the unit uses its own value there, usually 20 °C when it heats and 25 °C when it cools. So setting a temperature in Auto fails with a message. A temperature sent along with a switch to Auto is ignored and logged as a warning, and one sent with another mode is set with that mode. |
 | Current temperature | The unit's room sensor, converted to the unit's temperature scale. Replaced by the **External Temperature Sensor** when one is set, also converted to the unit's scale. That changes only what Home Assistant shows; the unit keeps regulating on its own sensor. |
 | Current humidity | The unit's humidity sensor, when it has one. Replaced by the **External Humidity Sensor** when one is set. Display only, like the temperature. |
 | Fan mode | Auto, Low, Medium-Low, Medium, Medium-High, High, plus Turbo and Quiet when the unit has them. See below. |
@@ -61,9 +61,9 @@ A zone controller is controlled locally. Add it with local discovery, or with bo
 | Entity | What it does |
 |---|---|
 | Switch with the name of the zone | Opens and closes the zone. It is the **Zone Switch** feature, so you can leave it out. Do that for a zone that must always stay open: turning such a zone off is refused by the controller or turns the whole system off. |
-| Target Temperature | The target temperature of the zone, in the unit of the controller: 16 to 30 °C, in half degrees when **Use half-degrees °C** is on, or 61 to 86 °F in whole degrees. Home Assistant shows it in your own unit. The wall panel shows only whole degrees in °C, so it shows 18 for 18.5. |
+| Target Temperature | The target temperature of the zone, in the unit of the controller: 16 to 30 °C, in half degrees when **Use half-degrees °C** is on, or 61 to 86 °F in whole degrees. Home Assistant shows it in your own unit. The wall panel shows only whole degrees in °C, so it shows 18 for 18.5. Unavailable in Auto, because the controller sets the target of every zone itself there (20 °C to heat, 25 °C to cool) and puts back a new value within about 20 seconds. |
 
-The wall panel remembers the target temperature of every zone for each mode, and sets them again when you change the mode on the panel. A mode change from Home Assistant does the same: the integration learns the values of each mode from what the zones report, and sends them when you change the mode of the AC unit. A mode the integration has not seen yet keeps the values the zones have. It covers every zone, as the panel does. To turn it off, turn off **Remember Target Temperature per Mode** in the options of the AC unit.
+The wall panel remembers the target temperature of every zone for each mode, and sets them again when you change the mode on the panel. A mode change from Home Assistant does the same: the integration learns the values of each mode from what the zones report, and sends them when you change the mode of the AC unit. A mode the integration has not seen yet keeps the values the zones have. Auto is left out, because the controller sets the targets there. It covers every zone, as the panel does. To turn it off, turn off **Remember Target Temperature per Mode** in the options of the AC unit.
 
 ## Sensors
 
@@ -142,7 +142,7 @@ Mode dependent entities, such as X-Fan or Power Save, are unavailable outside th
 
 ## Restoring state after a restart
 
-With **Restore Entities** on, which is the default, the integration sends the last known Home Assistant state to the device when it starts. That covers the climate entity (mode, fan, swing and target temperature), the feature switches, and the Humidity Control and Auxiliary Heat selects. When the unit already has the restored Humidity Control mode, nothing is sent, so the unit keeps its target humidity. Turn it off when Home Assistant should take over what the device is doing at that moment. That is useful when you also use the remote.
+With **Restore Entities** on, which is the default, the integration sends the last known Home Assistant state to the device when it starts. That covers the climate entity (mode, fan, swing and target temperature), the feature switches, and the Humidity Control and Auxiliary Heat selects. When the unit already has the restored Humidity Control mode, nothing is sent, so the unit keeps its target humidity. A unit in Auto does not get the target temperature, because it uses its own there. Turn it off when Home Assistant should take over what the device is doing at that moment. That is useful when you also use the remote.
 
 Three switches are always restored, whatever the option says: Beeper, Auto X-Fan and Auto Display Light. Their state lives in Home Assistant and not on the unit.
 
