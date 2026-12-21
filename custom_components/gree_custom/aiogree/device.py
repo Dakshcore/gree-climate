@@ -12,9 +12,7 @@ from .api import (
     QUIET_ON,
     QUIET_ON_FALLBACK,
     ZONE_CONTROLLER_AC_UNIT_SUFFIX,
-    ZONE_CONTROLLER_FAN_TURBO,
     ZONE_CONTROLLER_NAME_PREFIX,
-    ZONE_CONTROLLER_TYPES,
     AuxiliaryHeatMode,
     DeviceType,
     EncryptionVersion,
@@ -52,10 +50,9 @@ from .errors import (
     GreeSleepUnavailable,
     GreeSmartDryUnavailable,
     GreeSmartHeatUnavailable,
-    GreeTurboUnavailable,
 )
 from .features import Beeper, Feature, FeatureSet, Power, features_for
-from .features.fan import Fan
+from .features.fan import Fan, Turbo
 from .features.mode import Mode
 from .features.sensors import (
     CompressorFrequency,
@@ -769,16 +766,11 @@ class GreeDevice:
 
     def supports_property(self, property: GreeProp) -> bool:
         """Return True if the device endpoint supports the property."""
-        # A zone controller has turbo as a fan speed, not as its own column.
-        if (
-            property is GreeProp.FEAT_TURBO_MODE
-            and self._device_type is DeviceType.ZONE_CONTROLLER
-        ):
-            return self._state.supports(GreeProp.FAN_SPEED)
-
+        # A feature can answer for a column with another one: on a zone
+        # controller turbo is a fan speed, not a column of its own.
         # We consider a property as unsupported if it is not present in the raw state list
         # This assumes that the full state is fetched at least once before this method is called
-        return self._state.supports(property)
+        return self._state.supports(self._alias(property))
 
     def detects_property(self, property: GreeProp) -> bool:
         """Return True if the device answered the property at bind.
@@ -786,13 +778,15 @@ class GreeDevice:
         Unlike supports_property(), this ignores the capabilities. The options
         form uses it, so a feature the user turned off is still offered.
         """
-        if (
-            property is GreeProp.FEAT_TURBO_MODE
-            and self._device_type is DeviceType.ZONE_CONTROLLER
-        ):
-            return self._state.detects(GreeProp.FAN_SPEED)
+        return self._state.detects(self._alias(property))
 
-        return self._state.detects(property)
+    def _alias(self, prop: GreeProp) -> GreeProp:
+        """Return the column a feature of the kind answers for this one with."""
+        for feature in self._kind_features:
+            column = feature.aliases.get(prop)
+            if column is not None:
+                return column
+        return prop
 
     async def check_fw_updates(self) -> tuple[bool, FirmwareInfoResponse | None]:
         """Check for device updates. Returns the latest firmware info if possible."""
@@ -1053,13 +1047,11 @@ class GreeDevice:
         if mode != OperationMode.heat and self.feature_smart_heat:
             self.set_feature_smart_heat(False)
 
-        if self._device_type in ZONE_CONTROLLER_TYPES:
-            # Turbo is a fan speed here, and only Cool and Heat have it.
-            if self.feature_turbo and mode not in (
-                OperationMode.cool,
-                OperationMode.heat,
-            ):
-                self.set_feature_turbo(False)
+        # On a zone controller turbo is a fan speed, and only Cool and Heat
+        # have it.
+        turbo = self._kind_features[Turbo]
+        if turbo.off_outside_modes and turbo.value and mode not in turbo.modes:
+            self.set_feature_turbo(False)
 
         self._kind_features[Mode].set(mode)
 
@@ -1314,9 +1306,7 @@ class GreeDevice:
     @property
     def feature_turbo(self) -> bool:
         """Return the turbo mode state."""
-        if self._device_type in ZONE_CONTROLLER_TYPES:
-            return self._state.get(GreeProp.FAN_SPEED) == ZONE_CONTROLLER_FAN_TURBO
-        return self._state.get_bool(GreeProp.FEAT_TURBO_MODE)
+        return self._kind_features[Turbo].value
 
     def set_feature_turbo(self, value: bool) -> None:
         """Set the turbo mode state.
@@ -1325,28 +1315,16 @@ class GreeDevice:
         This mode is ignored until Energy Saving or Smart Heat features are disabled.
         """
 
-        if value and self.operation_mode not in (
-            OperationMode.cool,
-            OperationMode.heat,
-        ):
-            raise GreeTurboUnavailable(
-                "Turbo mode is only available under Cool or Heat modes"
-            )
+        turbo = self._kind_features[Turbo]
+        turbo.check(value)
 
         # Turbo on turns Quiet off, as in the Gree app.
         if value and self.supports_property(GreeProp.FEAT_QUIET_MODE):
             self._state.set(GreeProp.FEAT_QUIET_MODE, 0)
 
-        if self._device_type in ZONE_CONTROLLER_TYPES:
-            # A zone controller has no turbo column. Turbo is fan speed 6, and
-            # leaving it goes back to the highest normal speed.
-            if value:
-                self._state.set(GreeProp.FAN_SPEED, ZONE_CONTROLLER_FAN_TURBO)
-            elif self.feature_turbo:
-                self._state.set(GreeProp.FAN_SPEED, FanSpeed.high)
+        turbo.write(value)
+        if turbo.is_fan_speed:
             return
-
-        self._state.set_bool(GreeProp.FEAT_TURBO_MODE, value)
 
         if value and (self.feature_energy_saving or self.feature_smart_heat):
             _LOGGER.info(
