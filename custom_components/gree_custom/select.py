@@ -13,7 +13,6 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .aiogree.api import (
     AuxiliaryHeatMode,
-    DeviceType,
     HumidityControlMode,
     OperationMode,
     TemperatureUnits,
@@ -24,6 +23,10 @@ from .aiogree.errors import (
     GreeHumidityControlUnavailable,
     GreeSmartDryUnavailable,
 )
+from .aiogree.features import ZoneDamper
+from .aiogree.features.comfort import AuxiliaryHeat
+from .aiogree.features.humidity import HumidityControl
+from .aiogree.features.temperature import TemperatureUnit
 from .const import (
     DOMAIN,
     GATTR_FEAT_AUXILIARY_HEAT,
@@ -32,7 +35,7 @@ from .const import (
 )
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
-from .platform_helpers import supported_descriptions
+from .platform_helpers import operation_mode, supported_descriptions, temperature_unit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,7 +58,7 @@ def _humidity_control_options(device: GreeDevice) -> list[str]:
     the select is unavailable, so it keeps every mode and its state stays valid.
     """
     hidden: HumidityControlMode | None
-    match device.operation_mode:
+    match operation_mode(device):
         case OperationMode.cool:
             hidden = HumidityControlMode.continuous_dry
         case OperationMode.dry:
@@ -68,7 +71,7 @@ def _humidity_control_options(device: GreeDevice) -> list[str]:
 
 def _set_humidity_control_mode(device: GreeDevice, mode: str) -> None:
     try:
-        device.set_feature_humidity_control(HumidityControlMode[mode])
+        device.features[HumidityControl].set(HumidityControlMode[mode])
 
     except GreeHumidityControlUnavailable as err:
         raise HomeAssistantError(
@@ -95,13 +98,14 @@ SELECT_TYPES: list[GreeSelectDescription] = [
         # one unit, set on the ducted unit. So the zones get no select.
         # A unit without a bit column is Celsius only.
         device_filter=lambda device: (
-            device.device_type is not DeviceType.ZONE
-            and device.supports_temperature_unit_change
+            ZoneDamper not in device.features
+            and (unit := device.features.get(TemperatureUnit)) is not None
+            and unit.changeable
         ),
         entity_category=EntityCategory.CONFIG,
         options=[f"º{member.name}" for member in TemperatureUnits],
-        value_func=lambda device: f"º{device.target_temperature_unit.name}",
-        set_func=lambda device, value: device.set_target_temperature_unit(
+        value_func=lambda device: f"º{temperature_unit(device).name}",
+        set_func=lambda device, value: device.features[TemperatureUnit].set(
             TemperatureUnits[value.replace("º", "")]
         ),
         updates_device=True,
@@ -111,10 +115,10 @@ SELECT_TYPES: list[GreeSelectDescription] = [
         translation_key=GATTR_FEAT_HUMIDITY,
         options=[member.name for member in HumidityControlMode],
         options_func=_humidity_control_options,
-        value_func=lambda device: device.feature_humidity_control.name,
+        value_func=lambda device: device.features[HumidityControl].value.name,
         set_func=_set_humidity_control_mode,
         additional_available_func=lambda device: (
-            device.operation_mode in (OperationMode.cool, OperationMode.dry)
+            operation_mode(device) in (OperationMode.cool, OperationMode.dry)
         ),
         updates_device=True,
     ),
@@ -123,13 +127,15 @@ SELECT_TYPES: list[GreeSelectDescription] = [
         translation_key=GATTR_FEAT_AUXILIARY_HEAT,
         options=[member.name for member in AuxiliaryHeatMode],
         value_func=lambda device: (
-            mode.name if (mode := device.feature_auxiliary_heat) is not None else None
+            mode.name
+            if (mode := device.features[AuxiliaryHeat].value) is not None
+            else None
         ),
-        set_func=lambda device, value: device.set_feature_auxiliary_heat(
+        set_func=lambda device, value: device.features[AuxiliaryHeat].set(
             AuxiliaryHeatMode[value]
         ),
         additional_available_func=lambda device: (
-            device.operation_mode in (OperationMode.heat, OperationMode.auto)
+            operation_mode(device) in (OperationMode.heat, OperationMode.auto)
         ),
         updates_device=True,
     ),

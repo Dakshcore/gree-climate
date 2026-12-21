@@ -25,6 +25,16 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
 from .aiogree.device import GreeDevice
+from .aiogree.features.sensors import (
+    CompressorFrequency,
+    CompressorTemperature,
+    EnergyTotal,
+    Humidity,
+    IndoorCoilTemperature,
+    OutdoorCoilTemperature,
+    OutdoorTemperature,
+    RoomTemperature,
+)
 from .const import (
     GATTR_COMPRESSOR_FREQUENCY,
     GATTR_COMPRESSOR_RUNNING,
@@ -60,7 +70,9 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         suggested_display_precision=0,
-        value_func=lambda device: device.indoors_temperature_c,
+        value_func=lambda device: (
+            None if (f := device.features.get(RoomTemperature)) is None else f.value
+        ),
     ),
     GreeSensorDescription(
         auto_device_support=True,
@@ -73,7 +85,9 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         suggested_display_precision=0,
-        value_func=lambda device: device.outdoors_temperature_c,
+        value_func=lambda device: (
+            None if (f := device.features.get(OutdoorTemperature)) is None else f.value
+        ),
     ),
     GreeSensorDescription(
         auto_device_support=True,
@@ -83,7 +97,9 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         suggested_display_precision=0,
-        value_func=lambda device: device.humidity,
+        value_func=lambda device: (
+            None if (f := device.features.get(Humidity)) is None else f.value
+        ),
     ),
     GreeSensorDescription(
         auto_device_support=True,
@@ -93,7 +109,9 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=1,
-        value_func=lambda device: device.energy_total_kwh,
+        value_func=lambda device: (
+            None if (f := device.features.get(EnergyTotal)) is None else f.value
+        ),
     ),
     # Compressor telemetry. Created only when the unit reports it, and
     # disabled by default. Diagnostic, so the area card leaves the coil and
@@ -110,7 +128,9 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: device.compressor_frequency,
+        value_func=lambda device: (
+            None if (f := device.features.get(CompressorFrequency)) is None else f.value
+        ),
     ),
     GreeSensorDescription(
         auto_device_support=True,
@@ -122,7 +142,11 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: device.compressor_temperature_c,
+        value_func=lambda device: (
+            None
+            if (f := device.features.get(CompressorTemperature)) is None
+            else f.value
+        ),
     ),
     GreeSensorDescription(
         auto_device_support=True,
@@ -134,7 +158,11 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: device.indoor_coil_temperature_c,
+        value_func=lambda device: (
+            None
+            if (f := device.features.get(IndoorCoilTemperature)) is None
+            else f.value
+        ),
     ),
     GreeSensorDescription(
         auto_device_support=True,
@@ -146,7 +174,11 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: device.outdoor_coil_temperature_c,
+        value_func=lambda device: (
+            None
+            if (f := device.features.get(OutdoorCoilTemperature)) is None
+            else f.value
+        ),
     ),
 ]
 

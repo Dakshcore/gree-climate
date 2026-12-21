@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .aiogree.device import GreeDevice
+from .aiogree.features.sensors import CompressorFrequency, Fault
 from .const import GATTR_COMPRESSOR_RUNNING, GATTR_FAULTS
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
@@ -36,7 +37,9 @@ SENSOR_TYPES: list[GreeBinarySensorDescription] = [
         translation_key=GATTR_FAULTS,
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: device.has_hvac_error,
+        value_func=lambda device: (
+            (f := device.features.get(Fault)) is not None and f.value
+        ),
         auto_device_support=True,
     ),
     # Created only when the user turns on the opt-in feature Compressor
@@ -49,7 +52,11 @@ SENSOR_TYPES: list[GreeBinarySensorDescription] = [
         device_class=BinarySensorDeviceClass.RUNNING,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: device.compressor_running,
+        value_func=lambda device: (
+            None
+            if (f := device.features.get(CompressorFrequency)) is None
+            else f.running
+        ),
     ),
 ]
 

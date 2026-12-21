@@ -15,9 +15,21 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .aiogree.api import DeviceType, HumidityControlMode, OperationMode, SleepMode
+from .aiogree.api import HumidityControlMode, OperationMode, SleepMode
 from .aiogree.device import GreeDevice
 from .aiogree.errors import GreeContinuousDryUnavailable
+from .aiogree.features import Beeper, Power, ZoneDamper
+from .aiogree.features.comfort import EnergySaving, Sleep, SmartHeat
+from .aiogree.features.humidity import HumidityControl
+from .aiogree.features.switches import (
+    AntiDirectBlow,
+    FreshAir,
+    Health,
+    Light,
+    LightSensor,
+    UvLamp,
+    XFan,
+)
 from .const import (
     ATTR_AUTO_LIGHT,
     ATTR_AUTO_XFAN,
@@ -37,7 +49,7 @@ from .const import (
 )
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
-from .platform_helpers import supported_descriptions
+from .platform_helpers import operation_mode, supported_descriptions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,7 +58,7 @@ def _set_humidity_control_continuous(
     device: GreeDevice, coordinator: GreeCoordinator, state: bool
 ) -> None:
     try:
-        device.set_feature_humidity_control(
+        device.features[HumidityControl].set(
             HumidityControlMode.continuous_dry
             if state
             else HumidityControlMode.disabled
@@ -73,17 +85,17 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     GreeSwitchDescription(
         key=GATTR_FEAT_FRESH_AIR,
         translation_key=GATTR_FEAT_FRESH_AIR,
-        value_func=lambda device, _: device.feature_fresh_air,
-        set_func=lambda device, _, value: device.set_feature_fresh_air(value),
+        value_func=lambda device, _: device.features[FreshAir].value,
+        set_func=lambda device, _, value: device.features[FreshAir].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_XFAN,
         translation_key=GATTR_FEAT_XFAN,
         additional_available_func=lambda device: (
-            device.operation_mode in [OperationMode.cool, OperationMode.dry]
+            operation_mode(device) in [OperationMode.cool, OperationMode.dry]
         ),
-        value_func=lambda device, _: device.feature_x_fan,
-        set_func=lambda device, _, value: device.set_feature_xfan(value),
+        value_func=lambda device, _: device.features[XFan].value,
+        set_func=lambda device, _, value: device.features[XFan].set(value),
     ),
     GreeSwitchDescription(
         feature_key_override=GATTR_FEAT_XFAN,
@@ -99,11 +111,13 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         translation_key=GATTR_FEAT_SLEEP_MODE,
         additional_available_func=(
             lambda device: (
-                device.operation_mode in [OperationMode.cool, OperationMode.heat]
+                operation_mode(device) in [OperationMode.cool, OperationMode.heat]
             )
         ),
-        value_func=lambda device, _: device.feature_sleep is not SleepMode.disabled,
-        set_func=lambda device, _, value: device.set_feature_sleep(
+        value_func=lambda device, _: (
+            device.features[Sleep].value is not SleepMode.disabled
+        ),
+        set_func=lambda device, _, value: device.features[Sleep].set(
             SleepMode.normal if value else SleepMode.disabled
         ),
     ),
@@ -111,51 +125,53 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         key=GATTR_FEAT_SMART_HEAT_8C,
         translation_key=GATTR_FEAT_SMART_HEAT_8C,
         additional_available_func=(
-            lambda device: device.operation_mode is OperationMode.heat
+            lambda device: operation_mode(device) is OperationMode.heat
         ),
-        value_func=lambda device, _: device.feature_smart_heat,
-        set_func=lambda device, _, value: device.set_feature_smart_heat(value),
+        value_func=lambda device, _: device.features[SmartHeat].value,
+        set_func=lambda device, _, value: device.features[SmartHeat].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_HEALTH,
         translation_key=GATTR_FEAT_HEALTH,
-        value_func=lambda device, _: device.feature_health,
-        set_func=lambda device, _, value: device.set_feature_health(value),
+        value_func=lambda device, _: device.features[Health].value,
+        set_func=lambda device, _, value: device.features[Health].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_UV_LAMP,
         translation_key=GATTR_FEAT_UV_LAMP,
-        value_func=lambda device, _: device.feature_uv_lamp,
-        set_func=lambda device, _, value: device.set_feature_uv_lamp(value),
+        value_func=lambda device, _: device.features[UvLamp].value,
+        set_func=lambda device, _, value: device.features[UvLamp].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_ANTI_DIRECT_BLOW,
         translation_key=GATTR_ANTI_DIRECT_BLOW,
-        value_func=lambda device, _: device.feature_anti_direct_blow,
-        set_func=lambda device, _, value: device.set_feature_anti_direct_blow(value),
+        value_func=lambda device, _: device.features[AntiDirectBlow].value,
+        set_func=lambda device, _, value: device.features[AntiDirectBlow].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_ENERGY_SAVING,
         translation_key=GATTR_FEAT_ENERGY_SAVING,
         additional_available_func=(
-            lambda device: device.operation_mode is OperationMode.cool
+            lambda device: operation_mode(device) is OperationMode.cool
         ),
-        value_func=lambda device, _: device.feature_energy_saving,
-        set_func=lambda device, _, value: device.set_feature_energy_saving(value),
+        value_func=lambda device, _: device.features[EnergySaving].value,
+        set_func=lambda device, _, value: device.features[EnergySaving].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_LIGHT,
         translation_key=GATTR_FEAT_LIGHT,
-        value_func=lambda device, _: device.feature_light,
-        set_func=lambda device, _, value: device.set_feature_light(value),
+        value_func=lambda device, _: device.features[Light].value,
+        set_func=lambda device, _, value: device.features[Light].set(value),
         entity_category=EntityCategory.CONFIG,
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_SENSOR_LIGHT,
         translation_key=GATTR_FEAT_SENSOR_LIGHT,
-        additional_available_func=lambda device: device.feature_light,
-        value_func=lambda device, _: device.feature_light_sensor,
-        set_func=lambda device, _, value: device.set_feature_light_sensor(value),
+        additional_available_func=lambda device: (
+            (light := device.features.get(Light)) is not None and light.value
+        ),
+        value_func=lambda device, _: device.features[LightSensor].value,
+        set_func=lambda device, _, value: device.features[LightSensor].set(value),
         entity_category=EntityCategory.CONFIG,
     ),
     GreeSwitchDescription(
@@ -172,8 +188,8 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     GreeSwitchDescription(
         key=GATTR_BEEPER,
         translation_key=GATTR_BEEPER,
-        value_func=lambda device, _: device.beeper,
-        set_func=lambda device, _, value: device.set_beeper(value),
+        value_func=lambda device, _: device.features[Beeper].value,
+        set_func=lambda device, _, value: device.features[Beeper].set(value),
         entity_category=EntityCategory.CONFIG,
         updates_device=False,  # Local entity
     ),
@@ -183,9 +199,9 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         key=GATTR_ZONE,
         translation_key=GATTR_ZONE,
         name=None,
-        device_filter=lambda device: device.device_type is DeviceType.ZONE,
-        value_func=lambda device, _: device.power_mode,
-        set_func=lambda device, _, value: device.set_power_mode(value),
+        device_filter=lambda device: ZoneDamper in device.features,
+        value_func=lambda device, _: device.features[Power].value,
+        set_func=lambda device, _, value: device.features[Power].set(value),
     ),
 ]
 

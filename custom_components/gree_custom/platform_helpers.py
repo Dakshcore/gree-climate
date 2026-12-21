@@ -4,8 +4,10 @@ from collections.abc import Mapping, Sequence
 import logging
 from typing import Any, TypeVar
 
-from .aiogree.api import GreeProp
+from .aiogree.api import GreeProp, OperationMode, TemperatureUnits
 from .aiogree.device import GreeDevice
+from .aiogree.features.mode import Mode
+from .aiogree.features.temperature import TemperatureUnit
 from .const import (
     ATTR_FEATURES_TO_PROP_MAP,
     ATTR_SENSORS_TO_PROP_MAP,
@@ -205,3 +207,19 @@ def _climate_option_props_left_out(
         left_out.add(GreeProp.SWING_HORIZONTAL)
 
     return left_out
+
+
+def operation_mode(device: GreeDevice) -> OperationMode:
+    """Return the mode of a device, Auto for a device without a mode.
+
+    An entity uses it to decide whether it is available, also on a device
+    that has no mode of its own.
+    """
+    mode = device.features.get(Mode)
+    return OperationMode.auto if mode is None else mode.value
+
+
+def temperature_unit(device: GreeDevice) -> TemperatureUnits:
+    """Return the unit of temperature of a device, Celsius without a unit column."""
+    unit = device.features.get(TemperatureUnit)
+    return TemperatureUnits.C if unit is None else unit.value
