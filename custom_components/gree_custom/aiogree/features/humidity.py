@@ -1,6 +1,7 @@
 """Humidity control (Dmod) with its target humidity (Dwet)."""
 
 from collections.abc import Mapping
+import logging
 from typing import Any, Self, override
 
 from ..api import GreeProp, HumidityControlMode, OperationMode
@@ -13,7 +14,9 @@ from ..errors import (
 )
 from ..helpers import gree_get_target_humidity_p, gree_get_target_humidity_prop_from_p
 from .base import Feature
-from .mode import current_mode
+from .mode import Mode, current_mode
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class HumidityControl(Feature):
@@ -94,6 +97,23 @@ class HumidityControl(Feature):
             raise GreeContinuousDryUnavailable(
                 "Continuous Dry is only available in Dry operation mode"
             )
+
+    def set(self, mode: HumidityControlMode) -> None:
+        """Set the mode, as a user write."""
+        self.check(mode)
+        self.tell_others(mode)
+        self.write(mode)
+
+    @override
+    def on_user_write(self, source: Feature, value: object) -> None:
+        """Turn humidity control off when the mode changes."""
+        if isinstance(source, Mode) and self.value != HumidityControlMode.disabled:
+            _LOGGER.info(
+                "[%s] Humidity control disabled due to operation mode change to %s",
+                self.device.unique_id,
+                value,
+            )
+            self.write(HumidityControlMode.disabled)
 
     def write(self, mode: HumidityControlMode) -> None:
         """Write the mode and the target that goes with it."""

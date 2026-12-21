@@ -18,6 +18,7 @@ from ..helpers import (
     gree_get_target_temperature_f,
 )
 from .base import Feature
+from .fan import _ignored_by_energy_saving_or_smart_heat
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -309,3 +310,10 @@ class TargetTemperature(Feature):
             else:
                 props[prop] = bit
         self.state.update(props)
+        self.tell_others(value)
+
+        if _ignored_by_energy_saving_or_smart_heat(self):
+            _LOGGER.info(
+                "[%s] Temperature set, but being ignored while smart heat or energy saving modes are enabled",
+                self.device.unique_id,
+            )

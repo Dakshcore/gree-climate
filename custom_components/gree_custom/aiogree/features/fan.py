@@ -1,12 +1,29 @@
 """The fan speed, turbo and quiet."""
 
 from collections.abc import Collection, Mapping, Sequence
+import logging
 from typing import Self, override
 
 from ..api import QUIET_ON, QUIET_ON_FALLBACK, FanSpeed, GreeProp, OperationMode
 from ..errors import GreeTurboUnavailable, GreeUnsupportedState
 from .base import Feature
-from .mode import current_mode
+from .mode import Mode, current_mode
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _ignored_by_energy_saving_or_smart_heat(feature: Feature) -> bool:
+    """Return True while energy saving or smart heat is on: the unit ignores the fan then."""
+    # Imported here: comfort.py imports this module for its rules.
+    from .comfort import EnergySaving, SmartHeat  # noqa: PLC0415
+
+    features = feature.device.features
+    energy_saving = features.get(EnergySaving)
+    smart_heat = features.get(SmartHeat)
+    return bool(
+        (energy_saving is not None and energy_saving.value)
+        or (smart_heat is not None and smart_heat.value)
+    )
 
 
 class Fan(Feature):
@@ -43,11 +60,16 @@ class Fan(Feature):
         return FanSpeed(raw)
 
     def set(self, speed: FanSpeed) -> None:
-        """Write the fan speed column. A speed the kind does not allow is refused."""
+        """Set the fan speed, as a user write. A speed the kind does not allow is refused.
+
+        A speed other than Auto turns energy saving and smart heat off, see
+        their rules.
+        """
         if speed not in self.speeds:
             raise GreeUnsupportedState(
                 f"Fan speed {speed.name} is not available on this unit"
             )
+        self.tell_others(speed)
         self.state.set(self.column, speed)
 
 
@@ -120,6 +142,36 @@ class Turbo(Feature):
                 "Turbo mode is only available under Cool or Heat modes"
             )
 
+    def set(self, value: bool) -> None:
+        """Set turbo, as a user write.
+
+        Turbo on turns Quiet off, as in the Gree app. The unit ignores turbo
+        while energy saving or smart heat is on.
+        """
+        self.check(value)
+        self.tell_others(value)
+        self.write(value)
+        if (
+            not self.is_fan_speed
+            and value
+            and _ignored_by_energy_saving_or_smart_heat(self)
+        ):
+            _LOGGER.info(
+                "[%s] Turbo mode set, but being ignored while smart heat or energy saving modes are enabled",
+                self.device.unique_id,
+            )
+
+    @override
+    def on_user_write(self, source: Feature, value: object) -> None:
+        """Quiet on turns turbo off. On some kinds a mode without turbo does too."""
+        if isinstance(source, Quiet):
+            # Only for a unit that has turbo, so no unknown column is sent.
+            if value and self.supports(GreeProp.FEAT_TURBO_MODE):
+                self.write(False)
+        elif isinstance(source, Mode):
+            if self.off_outside_modes and self.value and value not in self.modes:
+                self.write(False)
+
     def write(self, value: bool) -> None:
         """Write the turbo column, or the fan speed when turbo is a fan speed."""
         if self.fan_speed_value is None:
@@ -185,5 +237,25 @@ class Quiet(Feature):
         return self.state.get_bool(self.column)
 
     def set(self, value: bool) -> None:
+        """Set quiet, as a user write.
+
+        Quiet on turns turbo off, as in the Gree app, after quiet is written.
+        The unit ignores quiet while energy saving or smart heat is on.
+        """
+        self.write(value)
+        self.tell_others(value)
+        if value and _ignored_by_energy_saving_or_smart_heat(self):
+            _LOGGER.info(
+                "[%s] Quiet mode set, but being ignored while smart heat or energy saving modes are enabled",
+                self.device.unique_id,
+            )
+
+    @override
+    def on_user_write(self, source: Feature, value: object) -> None:
+        """Turbo on turns quiet off, only on a unit that has quiet."""
+        if isinstance(source, Turbo) and value and self.supports(self.column):
+            self.write(False)
+
+    def write(self, value: bool) -> None:
         """Write the quiet column."""
         self.state.set(self.column, self.value_when_on if value else 0)

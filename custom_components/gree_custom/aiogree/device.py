@@ -998,30 +998,6 @@ class GreeDevice:
 
     def set_operation_mode(self, mode: OperationMode) -> None:
         """Set the device operation mode."""
-
-        # Force disable Humidity Control
-        if self.feature_humidity_control != HumidityControlMode.disabled:
-            _LOGGER.info(
-                "[%s] Humidity control disabled due to operation mode change to %s",
-                self.unique_id,
-                mode,
-            )
-            self.set_feature_humidity_control(HumidityControlMode.disabled)
-
-        # Disable Energy Saver when changing to modes that are not Cool
-        if mode != OperationMode.cool and self.feature_energy_saving:
-            self.set_feature_energy_saving(False)
-
-        # Disable Smart Heat when changing to modes that are not Hear
-        if mode != OperationMode.heat and self.feature_smart_heat:
-            self.set_feature_smart_heat(False)
-
-        # On a zone controller turbo is a fan speed, and only Cool and Heat
-        # have it.
-        turbo = self._kind_features[Turbo]
-        if turbo.off_outside_modes and turbo.value and mode not in turbo.modes:
-            self.set_feature_turbo(False)
-
         self._kind_features[Mode].set(mode)
 
     @property
@@ -1030,25 +1006,7 @@ class GreeDevice:
         return self._kind_features[Fan].value
 
     def set_fan_speed(self, speed: FanSpeed) -> None:
-        """Set the device fan speed mode.
-
-        Setting a fan speed other than 'Auto' will deactivate Energy Saving and Smart Heat features.
-        """
-
-        if speed is not FanSpeed.auto and self.feature_energy_saving:
-            self.set_feature_energy_saving(False)
-            _LOGGER.info(
-                "[%s] Energy saving mode disabled because of fan mode setting",
-                self.unique_id,
-            )
-
-        if speed is not FanSpeed.auto and self.feature_smart_heat:
-            self.set_feature_smart_heat(False)
-            _LOGGER.info(
-                "[%s] Smart Heat mode disabled because of fan mode setting",
-                self.unique_id,
-            )
-
+        """Set the device fan speed mode."""
         self._kind_features[Fan].set(speed)
 
     @property
@@ -1124,16 +1082,7 @@ class GreeDevice:
 
     def set_target_temperature(self, value: float) -> None:
         """Set the target temperature in target_temperature_unit."""
-        target = self._kind_features[TargetTemperature]
-        target.set(value)
-        if target.column is None:
-            return
-
-        if self.feature_smart_heat or self.feature_energy_saving:
-            _LOGGER.info(
-                "[%s] Temperature set, but being ignored while smart heat or energy saving modes are enabled",
-                self.unique_id,
-            )
+        self._kind_features[TargetTemperature].set(value)
 
     @property
     def feature_light_sensor(self) -> bool:
@@ -1186,24 +1135,8 @@ class GreeDevice:
         return self._kind_features[Sleep].value
 
     def set_feature_sleep(self, mode: SleepMode) -> None:
-        """Set the sleep mode state.
-
-        This feature is only available under `Cool` or `Heat` modes.
-        This feature is incompatible with `Power Saving` and `Smart Heat`, and will force disable them if activated.
-        """
-
-        sleep = self._kind_features[Sleep]
-        sleep.check(mode)
-
-        # Mirror the remote/app functionality. Only for a feature the device
-        # supports, so no column outside the configured features is sent.
-        if mode is not SleepMode.disabled:
-            if self.supports_property(GreeProp.FEAT_ENERGY_SAVING):
-                self.set_feature_energy_saving(False)
-            if self.supports_property(GreeProp.FEAT_SMART_HEAT_8C):
-                self.set_feature_smart_heat(False)
-
-        sleep.write(mode)
+        """Set the sleep mode state."""
+        self._kind_features[Sleep].set(mode)
 
     @property
     def feature_light(self) -> bool:
@@ -1223,24 +1156,8 @@ class GreeDevice:
         return self._kind_features[Quiet].value
 
     def set_feature_quiet(self, value: bool) -> None:
-        """Set the quiet mode state.
-
-        This mode is ignored until Energy Saving or Smart Heat features are disabled.
-        """
-
-        # The Gree app sends 2, not 1. See Quiet.
+        """Set the quiet mode state."""
         self._kind_features[Quiet].set(value)
-
-        # Quiet and Turbo exclude each other, as in the Gree app: Quiet on turns
-        # Turbo off. Only for a unit that has Turbo, so no unknown column is sent.
-        if value and self.supports_property(GreeProp.FEAT_TURBO_MODE):
-            self.set_feature_turbo(False)
-
-        if value and (self.feature_energy_saving or self.feature_smart_heat):
-            _LOGGER.info(
-                "[%s] Quiet mode set, but being ignored while smart heat or energy saving modes are enabled",
-                self.unique_id,
-            )
 
     @property
     def feature_turbo(self) -> bool:
@@ -1248,28 +1165,8 @@ class GreeDevice:
         return self._kind_features[Turbo].value
 
     def set_feature_turbo(self, value: bool) -> None:
-        """Set the turbo mode state.
-
-        This mode is only availabe under `Cool` or `Heat` modes.
-        This mode is ignored until Energy Saving or Smart Heat features are disabled.
-        """
-
-        turbo = self._kind_features[Turbo]
-        turbo.check(value)
-
-        # Turbo on turns Quiet off, as in the Gree app.
-        if value and self.supports_property(GreeProp.FEAT_QUIET_MODE):
-            self._state.set(GreeProp.FEAT_QUIET_MODE, 0)
-
-        turbo.write(value)
-        if turbo.is_fan_speed:
-            return
-
-        if value and (self.feature_energy_saving or self.feature_smart_heat):
-            _LOGGER.info(
-                "[%s] Turbo mode set, but being ignored while smart heat or energy saving modes are enabled",
-                self.unique_id,
-            )
+        """Set the turbo mode state."""
+        self._kind_features[Turbo].set(value)
 
     @property
     def feature_smart_heat(self) -> bool:
@@ -1277,25 +1174,8 @@ class GreeDevice:
         return self._kind_features[SmartHeat].value
 
     def set_feature_smart_heat(self, value: bool) -> None:
-        """Set the smart heat (8ºC / anti-freeze) mode state.
-
-        This mode is only availabe under `Heat` mode.
-        This feature is incompatible with `Sleep` and `Energy Saving`, and will force disable them if activated.
-        The device will ignore the temperature and fan settings.
-        """
-
-        smart_heat = self._kind_features[SmartHeat]
-        smart_heat.check(value)
-
-        # Mirror physical behaviour. Only for a feature the device supports,
-        # so no column outside the configured features is sent.
-        if value:
-            if self.supports_property(GreeProp.FEAT_SLEEP_MODE):
-                self.set_feature_sleep(SleepMode.disabled)
-            if self.supports_property(GreeProp.FEAT_ENERGY_SAVING):
-                self.set_feature_energy_saving(False)
-
-        smart_heat.write(value)
+        """Set the smart heat (8ºC / anti-freeze) mode state."""
+        self._kind_features[SmartHeat].set(value)
 
     @property
     def feature_energy_saving(self) -> bool:
@@ -1303,25 +1183,8 @@ class GreeDevice:
         return self._kind_features[EnergySaving].value
 
     def set_feature_energy_saving(self, value: bool) -> None:
-        """Set the energy saving mode state.
-
-        This feature is only available under `Cool` mode.
-        This feature is incompatible with `Sleep` and `Smart Heat`, and will force disable them if activated.
-        The device will ignore the temperature and fan settings.
-        """
-
-        energy_saving = self._kind_features[EnergySaving]
-        energy_saving.check(value)
-
-        # Mirror the remote/app functionality. Only for a feature the device
-        # supports, so no column outside the configured features is sent.
-        if value:
-            if self.supports_property(GreeProp.FEAT_SLEEP_MODE):
-                self.set_feature_sleep(SleepMode.disabled)
-            if self.supports_property(GreeProp.FEAT_SMART_HEAT_8C):
-                self.set_feature_smart_heat(False)
-
-        energy_saving.write(value)
+        """Set the energy saving mode state."""
+        self._kind_features[EnergySaving].set(value)
 
     @property
     def feature_anti_direct_blow(self) -> bool:
@@ -1351,14 +1214,8 @@ class GreeDevice:
         return self._kind_features[HumidityControl].value
 
     def set_feature_humidity_control(self, mode: HumidityControlMode) -> None:
-        """Set the Humidy Control mode.
-
-        `HumidityControlMode.smart_dry` is only available under `Cool` mode.
-        `HumidityControlMode.continuous_dry`  is only available under `Dry` mode.
-        """
-        humidity_control = self._kind_features[HumidityControl]
-        humidity_control.check(mode)
-        humidity_control.write(mode)
+        """Set the Humidy Control mode."""
+        self._kind_features[HumidityControl].set(mode)
 
     @property
     def feature_humidity_control_target(self) -> int:

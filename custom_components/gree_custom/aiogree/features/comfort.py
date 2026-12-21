@@ -5,15 +5,17 @@ in the app. Each is only allowed in some modes.
 """
 
 import logging
+from typing import override
 
-from ..api import AuxiliaryHeatMode, GreeProp, OperationMode, SleepMode
+from ..api import AuxiliaryHeatMode, FanSpeed, GreeProp, OperationMode, SleepMode
 from ..errors import (
     GreeEnergySavingUnavailable,
     GreeSleepUnavailable,
     GreeSmartHeatUnavailable,
 )
 from .base import Feature
-from .mode import current_mode
+from .fan import Fan
+from .mode import Mode, current_mode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +63,26 @@ class Sleep(Feature):
         ):
             raise GreeSleepUnavailable("Sleep is only available in Cool and Heat")
 
+    def set(self, mode: SleepMode) -> None:
+        """Set sleep, as a user write. Sleep on turns energy saving and smart heat off."""
+        self.check(mode)
+        self.tell_others(mode)
+        self.write(mode)
+
+    @override
+    def on_user_write(self, source: Feature, value: object) -> None:
+        """Smart heat on and energy saving on turn sleep off.
+
+        Only for a unit with sleep, so no column outside the configured
+        features is sent (issue 633).
+        """
+        if (
+            isinstance(source, SmartHeat | EnergySaving)
+            and value
+            and self.supports(self.on_column)
+        ):
+            self.write(SleepMode.disabled)
+
     def write(self, mode: SleepMode) -> None:
         """Write both sleep columns."""
         self.state.update(
@@ -91,6 +113,32 @@ class SmartHeat(Feature):
                 "Smart Heat mode is only available under Heat mode"
             )
 
+    def set(self, value: bool) -> None:
+        """Set smart heat, as a user write. Smart heat on turns sleep and energy saving off."""
+        self.check(value)
+        self.tell_others(value)
+        self.write(value)
+
+    @override
+    def on_user_write(self, source: Feature, value: object) -> None:
+        """Turn smart heat off for another mode, a fan speed, sleep or energy saving."""
+        if isinstance(source, Mode):
+            if value != OperationMode.heat and self.value:
+                self.write(False)
+        elif isinstance(source, Fan):
+            if value is not FanSpeed.auto and self.value:
+                self.write(False)
+                _LOGGER.info(
+                    "[%s] Smart Heat mode disabled because of fan mode setting",
+                    self.device.unique_id,
+                )
+        elif (
+            isinstance(source, Sleep | EnergySaving)
+            and _turns_on(source, value)
+            and self.supports(self.column)
+        ):
+            self.write(False)
+
     def write(self, value: bool) -> None:
         """Write the smart heat column."""
         self.state.set_bool(self.column, value)
@@ -116,9 +164,42 @@ class EnergySaving(Feature):
                 "Energy saving is only available under Cool mode."
             )
 
+    def set(self, value: bool) -> None:
+        """Set energy saving, as a user write. Energy saving on turns sleep and smart heat off."""
+        self.check(value)
+        self.tell_others(value)
+        self.write(value)
+
+    @override
+    def on_user_write(self, source: Feature, value: object) -> None:
+        """Turn energy saving off for another mode, a fan speed, sleep or smart heat."""
+        if isinstance(source, Mode):
+            if value != OperationMode.cool and self.value:
+                self.write(False)
+        elif isinstance(source, Fan):
+            if value is not FanSpeed.auto and self.value:
+                self.write(False)
+                _LOGGER.info(
+                    "[%s] Energy saving mode disabled because of fan mode setting",
+                    self.device.unique_id,
+                )
+        elif (
+            isinstance(source, Sleep | SmartHeat)
+            and _turns_on(source, value)
+            and self.supports(self.column)
+        ):
+            self.write(False)
+
     def write(self, value: bool) -> None:
         """Write the energy saving column."""
         self.state.set_bool(self.column, value)
+
+
+def _turns_on(source: Feature, value: object) -> bool:
+    """Return True if a user write of sleep, smart heat or energy saving turns it on."""
+    if isinstance(source, Sleep):
+        return value is not SleepMode.disabled
+    return bool(value)
 
 
 class AuxiliaryHeat(Feature):

@@ -111,6 +111,20 @@ class Feature:
     def on_status(self, status: Mapping[str, Any]) -> None:
         """Look at a status that was polled or pushed. The default does nothing."""
 
+    def on_user_write(self, source: Feature, value: object) -> None:
+        """Apply the rules of this feature to a user write of another feature.
+
+        A user write of a feature (its set()) calls this on every other feature
+        of the device, in the order of the kind list. A rule writes only the
+        own columns of this feature, through its write(), which tells nobody.
+        So only a user write is passed on, never a write that a rule made. The
+        default has no rules.
+        """
+
+    def tell_others(self, value: object) -> None:
+        """Pass a user write of this feature on to the other features."""
+        self.device.features.tell_others(self, value)
+
     def supports(self, column: GreeProp) -> bool:
         """Return True if the device reads and writes this column (issue 633)."""
         return self.device.supports_property(column)
@@ -130,6 +144,8 @@ class FeatureSet:
     def __init__(self, features: Sequence[Feature] = ()) -> None:
         """Keep the features in their order. The order is the order of the rules."""
         self._features: tuple[Feature, ...] = tuple(features)
+        # True while a user write is passed on. See tell_others.
+        self._telling = False
 
     def __iter__(self) -> Iterator[Feature]:
         """Go over the features in their order."""
@@ -168,6 +184,24 @@ class FeatureSet:
         if not isinstance(found, kind):
             raise GreeFeatureUnavailable(f"The device has no {kind.__name__}")
         return found
+
+    def tell_others(self, source: Feature, value: object) -> None:
+        """Call on_user_write on every feature but the source, in their order.
+
+        The guard: while one user write is passed on, a second one is not.
+        A rule should only use write(), which tells nobody, but if a rule
+        calls set() of another feature by mistake, that write does not start
+        a second round of rules.
+        """
+        if self._telling:
+            return
+        self._telling = True
+        try:
+            for feature in self._features:
+                if feature is not source:
+                    feature.on_user_write(source, value)
+        finally:
+            self._telling = False
 
     def keep(self, keep: Callable[[Feature], bool]) -> FeatureSet:
         """Return a new set with the features for which `keep` is True."""

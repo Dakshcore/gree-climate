@@ -46,6 +46,16 @@ class Mode(Feature):
         return OperationMode(raw or OperationMode.auto.value)
 
     def set(self, mode: OperationMode) -> None:
+        """Set the mode, as a user write.
+
+        The other features apply their rules first: humidity control, energy
+        saving, smart heat and, on a zone controller, turbo turn off in a mode
+        that does not have them.
+        """
+        self.tell_others(mode)
+        self.write(mode)
+
+    def write(self, mode: OperationMode) -> None:
         """Write the mode column."""
         if self.write_table is not None:
             self.state.set(self.column, self.write_table[mode])

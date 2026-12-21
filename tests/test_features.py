@@ -218,3 +218,44 @@ def test_a_fan_speed_the_kind_does_not_allow_is_refused() -> None:
 
     with pytest.raises(GreeUnsupportedState):
         fan.set(FanSpeed.medium)
+
+
+class Recorder(Feature):
+    """Records the user writes it is told about, and can start one itself."""
+
+    def __init__(self, features: FeatureSet | None = None) -> None:
+        """Record into a list. With features, pass every write on again."""
+        super().__init__()
+        self.heard: list[tuple[type[Feature], object]] = []
+        self.features = features
+
+    @override
+    def on_user_write(self, source: Feature, value: object) -> None:
+        """Record the write, and (wrongly) start a second round."""
+        self.heard.append((type(source), value))
+        if self.features is not None:
+            self.features.tell_others(self, value)
+
+
+def test_a_user_write_is_told_to_every_other_feature_in_order() -> None:
+    """The source is left out, and the others hear it in the order of the list."""
+    first, second = Recorder(), Recorder()
+    source = Answered()
+    features = FeatureSet([first, source, second])
+
+    features.tell_others(source, 1)
+
+    assert first.heard == [(Answered, 1)]
+    assert second.heard == [(Answered, 1)]
+
+
+def test_a_rule_does_not_start_a_second_round() -> None:
+    """The guard: while one user write is passed on, a second one is not."""
+    loud, quiet, source = Recorder(), Recorder(), Answered()
+    features = FeatureSet([loud, quiet, source])
+    loud.features = features
+
+    features.tell_others(source, 1)
+
+    assert loud.heard == [(Answered, 1)]
+    assert quiet.heard == [(Answered, 1)]
