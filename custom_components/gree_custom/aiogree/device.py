@@ -11,19 +11,11 @@ from packaging.version import Version
 from .api import (
     ZONE_CONTROLLER_AC_UNIT_SUFFIX,
     ZONE_CONTROLLER_NAME_PREFIX,
-    AuxiliaryHeatMode,
     DeviceType,
     EncryptionVersion,
-    FanSpeed,
     GreeProp,
-    HorizontalSwingMode,
-    HumidityControlMode,
     InfoProp,
-    OperationMode,
-    SleepMode,
     StatusResult,
-    TemperatureUnits,
-    VerticalSwingMode,
     extract_fw_version,
 )
 from .cloud_api import FirmwareInfoResponse, GreeRegion, gree_get_latest_firmware_info
@@ -31,33 +23,9 @@ from .const import DEFAULT_DEVICE_USERID
 from .device_api_client import DeviceApiClient
 from .device_state import DeviceState
 from .errors import GreeBindingError, GreeConnectionError, GreeError, GreeProtocolError
-from .features import Beeper, Feature, FeatureSet, Power, features_for
-from .features.comfort import AuxiliaryHeat, EnergySaving, Sleep, SmartHeat
-from .features.fan import Fan, Quiet, Turbo
-from .features.humidity import HumidityControl
-from .features.mode import Mode
-from .features.sensors import (
-    CompressorFrequency,
-    CompressorTemperature,
-    EnergyTotal,
-    Fault,
-    Humidity,
-    IndoorCoilTemperature,
-    OutdoorCoilTemperature,
-    OutdoorTemperature,
-    RoomTemperature,
-)
-from .features.swing import HorizontalSwing, VerticalSwing
-from .features.switches import (
-    AntiDirectBlow,
-    FreshAir,
-    Health,
-    Light,
-    LightSensor,
-    UvLamp,
-    XFan,
-)
-from .features.temperature import TargetTemperature, TemperatureUnit
+from .features import Beeper, Feature, FeatureSet, features_for
+from .features.comfort import EnergySaving, SmartHeat
+from .features.fan import Quiet
 from .helpers import redact_str
 from .transport import GreeBaseTransport
 from .transport_mqtt import GreeMqttTransport
@@ -617,8 +585,17 @@ class GreeDevice:
             sent.get(quiet.column) == quiet.on_value
             and not self._quiet_fallback_tried
             and not self._api.reads_may_be_stale
-            and not (self.feature_energy_saving or self.feature_smart_heat)
+            and not self._energy_saving_or_smart_heat()
             and self.available
+        )
+
+    def _energy_saving_or_smart_heat(self) -> bool:
+        """Return True while energy saving or smart heat is on."""
+        energy_saving = self._features.get(EnergySaving)
+        smart_heat = self._features.get(SmartHeat)
+        return bool(
+            (energy_saving is not None and energy_saving.value)
+            or (smart_heat is not None and smart_heat.value)
         )
 
     def _learn_quiet_value(self, applied: Mapping[GreeProp, int]) -> None:
@@ -689,7 +666,8 @@ class GreeDevice:
             "fw": self.firmware_version,
             "is_bound": self._api.bound,
             "is_available": self._api.available,
-            "beeper": self.beeper,
+            "beeper": (beeper := self._features.get(Beeper)) is not None
+            and beeper.value,
             "encryption": str(self._api.encryption_version),
             "key": redact_str(self._api.encryption_key),
         }
@@ -912,318 +890,3 @@ class GreeDevice:
     def is_bound(self) -> bool:
         """Return True if the device is bound."""
         return self._api.bound
-
-    @property
-    def has_hvac_error(self) -> bool:
-        """Return if there is an error with the device."""
-        return self._kind_features[Fault].value
-
-    @property
-    def beeper(self) -> bool:
-        """Return True if the device beeper is enabled."""
-        return self._kind_features[Beeper].value
-
-    def set_beeper(self, value: bool) -> None:
-        """Set the device beeper state."""
-        self._kind_features[Beeper].set(value)
-
-    @property
-    def indoors_temperature_c(self) -> int | None:
-        """Return the current temperature if available."""
-        return self._kind_features[RoomTemperature].value
-
-    @property
-    def outdoors_temperature_c(self) -> int | None:
-        """Return the current outside temperature if available."""
-        return self._kind_features[OutdoorTemperature].value
-
-    @property
-    def humidity(self) -> int | None:
-        """Return the current humidity if available."""
-        return self._kind_features[Humidity].value
-
-    @property
-    def has_compressor_data(self) -> bool:
-        """Return True if the device answers the compressor frequency column."""
-        return self._kind_features[CompressorFrequency].has_data
-
-    @property
-    def compressor_frequency_seen(self) -> bool:
-        """Return True if the frequency was above 0 since the bind."""
-        return self._kind_features[CompressorFrequency].seen
-
-    @property
-    def compressor_frequency(self) -> int | None:
-        """Return the compressor frequency in Hz, 0 while it is stopped."""
-        return self._kind_features[CompressorFrequency].value
-
-    @property
-    def compressor_running(self) -> bool | None:
-        """Return True while the compressor runs, None without compressor data."""
-        return self._kind_features[CompressorFrequency].running
-
-    @property
-    def compressor_temperature_c(self) -> int | None:
-        """Return the compressor temperature if available."""
-        return self._kind_features[CompressorTemperature].value
-
-    @property
-    def indoor_coil_temperature_c(self) -> int | None:
-        """Return the indoor unit coil temperature if available."""
-        return self._kind_features[IndoorCoilTemperature].value
-
-    @property
-    def outdoor_coil_temperature_c(self) -> int | None:
-        """Return the outdoor unit coil temperature if available."""
-        return self._kind_features[OutdoorCoilTemperature].value
-
-    @property
-    def energy_total_kwh(self) -> float | None:
-        """Return cumulative energy consumption in kWh if available."""
-        return self._kind_features[EnergyTotal].value
-
-    @property
-    def power_mode(self) -> bool:
-        """Return the current power mode."""
-        return self._kind_features[Power].value
-
-    def set_power_mode(self, value: bool) -> None:
-        """Set the device power mode."""
-        self._kind_features[Power].set(value)
-
-    @property
-    def operation_mode(self) -> OperationMode:
-        """Return the current operation mode."""
-        return self._kind_features[Mode].value
-
-    def set_operation_mode(self, mode: OperationMode) -> None:
-        """Set the device operation mode."""
-        self._kind_features[Mode].set(mode)
-
-    @property
-    def fan_speed(self) -> FanSpeed:
-        """Return the current fan speed."""
-        return self._kind_features[Fan].value
-
-    def set_fan_speed(self, speed: FanSpeed) -> None:
-        """Set the device fan speed mode."""
-        self._kind_features[Fan].set(speed)
-
-    @property
-    def vertical_swing_mode(self) -> VerticalSwingMode:
-        """Return the current vertical swing setting."""
-        return self._kind_features[VerticalSwing].value
-
-    def set_vertical_swing_mode(self, swing_mode: VerticalSwingMode) -> None:
-        """Set the device vertical swing mode."""
-        self._kind_features[VerticalSwing].set(swing_mode)
-
-    @property
-    def horizontal_swing_mode(self) -> HorizontalSwingMode:
-        """Return the current horizontal swing setting."""
-        return self._kind_features[HorizontalSwing].value
-
-    def set_horizontal_swing_mode(self, swing_mode: HorizontalSwingMode) -> None:
-        """Set the device horizontal swing mode."""
-        self._kind_features[HorizontalSwing].set(swing_mode)
-
-    @property
-    def supports_temperature_unit_change(self) -> bool:
-        """Return True if the unit can be switched between Celsius and Fahrenheit."""
-        return self._kind_features[TemperatureUnit].changeable
-
-    @property
-    def target_temperature_unit(self) -> TemperatureUnits:
-        """Return the units of the target temperature."""
-        return self._kind_features[TemperatureUnit].value
-
-    def set_target_temperature_unit(self, units: TemperatureUnits) -> None:
-        """Set the units of the target temperature."""
-        self._kind_features[TemperatureUnit].set(units)
-
-    @property
-    def has_target_temperature_bit(self) -> bool:
-        """Return True if the device answers a bit for the target temperature."""
-        return self._kind_features[TargetTemperature].has_bit
-
-    @property
-    def supports_half_degrees(self) -> bool:
-        """Return True if the unit answers a column for half degrees Celsius."""
-        return self._kind_features[TargetTemperature].supports_half_degrees
-
-    @property
-    def detects_half_degrees(self) -> bool:
-        """Return True if the unit answered a column for half degrees at bind."""
-        return self._kind_features[TargetTemperature].detects_half_degrees
-
-    @property
-    def half_degrees(self) -> bool:
-        """Return True if half degrees Celsius are used."""
-        return self._kind_features[TargetTemperature].half_degrees
-
-    @property
-    def default_half_degrees(self) -> bool:
-        """Return the option "Use half-degrees °C" when the user made no choice."""
-        return self._kind_features[TargetTemperature].default_half_degrees
-
-    def set_half_degrees(self, value: bool | None) -> None:
-        """Set the user option "Use half-degrees °C". None means no choice."""
-        self._kind_features[TargetTemperature].set_half_degrees(value)
-
-    @property
-    def target_temperature_step(self) -> float:
-        """Return the step of the target temperature, in its unit."""
-        return self._kind_features[TargetTemperature].step
-
-    @property
-    def target_temperature(self) -> float | None:
-        """Return the target temperature in target_temperature_unit."""
-        return self._kind_features[TargetTemperature].value
-
-    def set_target_temperature(self, value: float) -> None:
-        """Set the target temperature in target_temperature_unit."""
-        self._kind_features[TargetTemperature].set(value)
-
-    @property
-    def feature_light_sensor(self) -> bool:
-        """Return the light sensor state."""
-        return self._kind_features[LightSensor].value
-
-    def set_feature_light_sensor(self, value: bool) -> None:
-        """Set the light sensor state."""
-        self._kind_features[LightSensor].set(value)
-
-    @property
-    def feature_fresh_air(self) -> bool:
-        """Return the fresh air mode state."""
-        return self._kind_features[FreshAir].value
-
-    def set_feature_fresh_air(self, value: bool) -> None:
-        """Set the fresh air mode state."""
-        self._kind_features[FreshAir].set(value)
-
-    @property
-    def feature_x_fan(self) -> bool:
-        """Return the x-fan mode state."""
-        return self._kind_features[XFan].value
-
-    def set_feature_xfan(self, value: bool) -> None:
-        """Set the x-fan mode state."""
-        self._kind_features[XFan].set(value)
-
-    @property
-    def feature_health(self) -> bool:
-        """Return the health mode state."""
-        return self._kind_features[Health].value
-
-    def set_feature_health(self, value: bool) -> None:
-        """Set the health mode state."""
-        self._kind_features[Health].set(value)
-
-    @property
-    def feature_uv_lamp(self) -> bool:
-        """Return the UV lamp state."""
-        return self._kind_features[UvLamp].value
-
-    def set_feature_uv_lamp(self, value: bool) -> None:
-        """Set the UV lamp state."""
-        self._kind_features[UvLamp].set(value)
-
-    @property
-    def feature_sleep(self) -> SleepMode:
-        """Return the sleep mode state."""
-        return self._kind_features[Sleep].value
-
-    def set_feature_sleep(self, mode: SleepMode) -> None:
-        """Set the sleep mode state."""
-        self._kind_features[Sleep].set(mode)
-
-    @property
-    def feature_light(self) -> bool:
-        """Return the light state."""
-        return self._kind_features[Light].value
-
-    def set_feature_light(self, value: bool) -> None:
-        """Set the light state."""
-        self._kind_features[Light].set(value)
-
-    @property
-    def feature_quiet(self) -> bool:
-        """Return the quiet mode state.
-
-        Any value other than 0 means Quiet is on. Units report 1 or 2.
-        """
-        return self._kind_features[Quiet].value
-
-    def set_feature_quiet(self, value: bool) -> None:
-        """Set the quiet mode state."""
-        self._kind_features[Quiet].set(value)
-
-    @property
-    def feature_turbo(self) -> bool:
-        """Return the turbo mode state."""
-        return self._kind_features[Turbo].value
-
-    def set_feature_turbo(self, value: bool) -> None:
-        """Set the turbo mode state."""
-        self._kind_features[Turbo].set(value)
-
-    @property
-    def feature_smart_heat(self) -> bool:
-        """Return the smart heat (8ºC / anti-freeze) mode state."""
-        return self._kind_features[SmartHeat].value
-
-    def set_feature_smart_heat(self, value: bool) -> None:
-        """Set the smart heat (8ºC / anti-freeze) mode state."""
-        self._kind_features[SmartHeat].set(value)
-
-    @property
-    def feature_energy_saving(self) -> bool:
-        """Return the energy saving mode state."""
-        return self._kind_features[EnergySaving].value
-
-    def set_feature_energy_saving(self, value: bool) -> None:
-        """Set the energy saving mode state."""
-        self._kind_features[EnergySaving].set(value)
-
-    @property
-    def feature_anti_direct_blow(self) -> bool:
-        """Return the anti direct blow mode state."""
-        return self._kind_features[AntiDirectBlow].value
-
-    def set_feature_anti_direct_blow(self, value: bool) -> None:
-        """Set the anti direct blow mode state."""
-        self._kind_features[AntiDirectBlow].set(value)
-
-    @property
-    def feature_auxiliary_heat(self) -> AuxiliaryHeatMode | None:
-        """Return the auxiliary electric heating mode.
-
-        Returns None when the device reports no value, or a value that is not
-        a known mode.
-        """
-        return self._kind_features[AuxiliaryHeat].value
-
-    def set_feature_auxiliary_heat(self, mode: AuxiliaryHeatMode) -> None:
-        """Set the auxiliary electric heating mode."""
-        self._kind_features[AuxiliaryHeat].set(mode)
-
-    @property
-    def feature_humidity_control(self) -> HumidityControlMode:
-        """Returns the current humidity control mode."""
-        return self._kind_features[HumidityControl].value
-
-    def set_feature_humidity_control(self, mode: HumidityControlMode) -> None:
-        """Set the Humidy Control mode."""
-        self._kind_features[HumidityControl].set(mode)
-
-    @property
-    def feature_humidity_control_target(self) -> int:
-        """Return the current set target humidity value."""
-        return self._kind_features[HumidityControl].target
-
-    def set_feature_humidity_control_target(
-        self, humidity_target_percentage: int
-    ) -> None:
-        """Set the target humidity percentage (in multiples of 5)."""
-        self._kind_features[HumidityControl].set_target(humidity_target_percentage)

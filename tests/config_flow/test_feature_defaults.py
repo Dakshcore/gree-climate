@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 
 from custom_components.gree_custom.aiogree.api import POLLED_PROPS, DeviceType, GreeProp
 from custom_components.gree_custom.aiogree.device import GreeDevice
+from custom_components.gree_custom.aiogree.features.temperature import TargetTemperature
 from custom_components.gree_custom.config_schema import setup_device_options_schema
 from custom_components.gree_custom.const import (
     CONF_DEVICE_OPTIONS,
@@ -296,8 +297,8 @@ async def test_edit_device_offers_half_degrees_the_device_does_not_poll(
     )
     device._remove_unsupported_props()  # noqa: SLF001
 
-    assert not device.supports_half_degrees
-    assert device.detects_half_degrees
+    assert not device.features[TargetTemperature].supports_half_degrees
+    assert device.features[TargetTemperature].detects_half_degrees
 
     schema = setup_device_options_schema(hass, device, device_options)
     fields = {str(key.schema) for key in schema.schema}

@@ -33,6 +33,7 @@ from .aiogree.api import DeviceType
 from .aiogree.cipher import EncryptionVersion
 from .aiogree.device import GreeDevice
 from .aiogree.errors import GreeConnectionError
+from .aiogree.features.temperature import TargetTemperature
 from .aiogree.transport_mqtt import GreeMqttTransport
 from .aiogree.transport_udp import GreeUdpTransport
 from .config_schema import (
@@ -247,7 +248,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: GreeConfigEntry) -> bool
             capabilities=device_capabilities(dev_config),
         )
         half_degrees = options.get(CONF_HALF_DEGREES)
-        device.set_half_degrees(None if half_degrees is None else bool(half_degrees))
+        device.features[TargetTemperature].set_half_degrees(
+            None if half_degrees is None else bool(half_degrees)
+        )
 
         local_transport = (
             None if prefer_cloud else local_transports.get(mac_controller_local)

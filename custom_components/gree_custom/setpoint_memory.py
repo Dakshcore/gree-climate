@@ -12,8 +12,11 @@ from typing import Any
 
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .aiogree.api import DeviceType, GreeProp, OperationMode, TemperatureUnits
+from .aiogree.api import GreeProp, OperationMode, TemperatureUnits
 from .aiogree.device import GreeDevice
+from .aiogree.features import Power, ZoneDamper
+from .aiogree.features.mode import Mode
+from .aiogree.features.temperature import TargetTemperature, TemperatureUnit
 from .const import UNITS_GREE_TO_HA
 
 # {device MAC: {mode name: {"temperature": 20.5, "unit": "C"}}}
@@ -28,9 +31,10 @@ def offers_setpoint_memory(device: GreeDevice, *, detected: bool = False) -> boo
     target temperature that the device answered at bind is enough, also when
     the device does not poll it: the options form uses that.
     """
-    if device.device_type is DeviceType.ZONE_CONTROLLER:
+    mode = device.features.get(Mode)
+    if mode is not None and mode.drives_zones:
         return True
-    if device.device_type is DeviceType.ZONE:
+    if ZoneDamper in device.features:
         return False
     if detected:
         return device.detects_property(GreeProp.TARGET_TEMPERATURE_1)
@@ -62,10 +66,10 @@ class SetpointMemory:
         and its target in one reply, so a read in the middle of a mode change on
         the panel is not stored under the wrong mode.
         """
-        mode = device.operation_mode
+        mode = _operation_mode(device)
         last_mode = self._last_mode.get(device.mac_address)
         self._last_mode[device.mac_address] = mode
-        temperature = device.target_temperature
+        temperature = _target_temperature(device)
         if (
             mode is not last_mode
             or temperature is None
@@ -76,13 +80,13 @@ class SetpointMemory:
             or device.has_held_values
             # An off unit keeps a mode and a target that are not in use. A
             # zone's Pow is its damper, so a closed zone still counts.
-            or (device.device_type is not DeviceType.ZONE and not device.power_mode)
+            or (ZoneDamper not in device.features and not _power(device))
         ):
             return
 
         self._data.setdefault(device.mac_address, {})[mode.name] = {
             "temperature": float(temperature),
-            "unit": device.target_temperature_unit.name,
+            "unit": _temperature_unit(device).name,
         }
 
     def apply(self, device: GreeDevice, mode: OperationMode) -> bool:
@@ -103,7 +107,7 @@ class SetpointMemory:
             return False
 
         temperature = stored["temperature"]
-        unit = device.target_temperature_unit
+        unit = _temperature_unit(device)
         if stored["unit"] != unit.name:
             temperature = TemperatureConverter.convert(
                 temperature,
@@ -116,11 +120,32 @@ class SetpointMemory:
                 if unit is TemperatureUnits.F
                 else round(temperature * 2) / 2
             )
-        if temperature == device.target_temperature:
+        target = device.features.get(TargetTemperature)
+        if target is None or temperature == target.value:
             return False
 
-        device.set_target_temperature(temperature)
+        target.set(temperature)
         return True
+
+
+def _operation_mode(device: GreeDevice) -> OperationMode:
+    mode = device.features.get(Mode)
+    return OperationMode.auto if mode is None else mode.value
+
+
+def _target_temperature(device: GreeDevice) -> float | None:
+    target = device.features.get(TargetTemperature)
+    return None if target is None else target.value
+
+
+def _temperature_unit(device: GreeDevice) -> TemperatureUnits:
+    unit = device.features.get(TemperatureUnit)
+    return TemperatureUnits.C if unit is None else unit.value
+
+
+def _power(device: GreeDevice) -> bool:
+    power = device.features.get(Power)
+    return power is not None and power.value
 
 
 def _copy(data: SetpointMemoryData) -> SetpointMemoryData:

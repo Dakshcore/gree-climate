@@ -38,10 +38,12 @@ from .switches import AntiDirectBlow, FreshAir, Health, Light, LightSensor, UvLa
 from .temperature import TargetTemperature, TemperatureUnit
 
 
-def _zone_mode() -> Mode:
+def _zone_mode(*, drives_zones: bool = False) -> Mode:
     """Return the mode of a unit of a zone controller, which numbers its modes in its own way."""
     return Mode(
-        read_table=ZONE_CONTROLLER_MODES, write_table=ZONE_CONTROLLER_MODES_TO_RAW
+        read_table=ZONE_CONTROLLER_MODES,
+        write_table=ZONE_CONTROLLER_MODES_TO_RAW,
+        drives_zones=drives_zones,
     )
 
 
@@ -103,7 +105,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
         case DeviceType.ZONE_CONTROLLER:
             return [
                 Power(),
-                _zone_mode(),
+                _zone_mode(drives_zones=True),
                 HumidityControl(),
                 # Turbo is fan speed 6 here, see Turbo.
                 Fan(turbo_value=ZONE_CONTROLLER_FAN_TURBO),

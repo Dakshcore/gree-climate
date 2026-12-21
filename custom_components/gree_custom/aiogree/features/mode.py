@@ -21,6 +21,7 @@ class Mode(Feature):
         *,
         read_table: Mapping[int, OperationMode] | None = None,
         write_table: Mapping[OperationMode, int] | None = None,
+        drives_zones: bool = False,
     ) -> None:
         """Set up the mode.
 
@@ -30,12 +31,16 @@ class Mode(Feature):
                 reads as Auto. None means the raw value is the mode.
             write_table: Mode to raw value. None means the mode is the raw
                 value.
+            drives_zones: True for the ducted unit of a zone controller: its
+                mode is the mode of all its zones. The setpoint memory of this
+                unit sets the targets of its zones at a mode change.
 
         """
         super().__init__([column])
         self.column = column
         self.read_table = read_table
         self.write_table = write_table
+        self.drives_zones = drives_zones
 
     @property
     def value(self) -> OperationMode:

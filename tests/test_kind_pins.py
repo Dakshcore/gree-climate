@@ -38,8 +38,16 @@ from aiogree.api import (
     HumidityControlMode,
     OperationMode,
     SleepMode,
+    TemperatureUnits,
 )
 from aiogree.device import GreeDevice
+from aiogree.features import Feature, Power
+from aiogree.features.comfort import EnergySaving, Sleep, SmartHeat
+from aiogree.features.fan import Fan, Quiet, Turbo
+from aiogree.features.humidity import HumidityControl
+from aiogree.features.mode import Mode
+from aiogree.features.switches import Light, XFan
+from aiogree.features.temperature import TargetTemperature, TemperatureUnit
 from aiogree.transport_udp import GreeUdpTransport
 import pytest
 
@@ -147,25 +155,39 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _read(device: GreeDevice, kind: type[Feature], name: str, default: Any) -> Any:
+    """Read one value of a feature, or the default of a missing column.
+
+    A missing feature is a column the unit did not answer. The old device
+    properties gave the same defaults for it, so the pins compare the same.
+    """
+    feature = device.features.get(kind)
+    return default if feature is None else getattr(feature, name)
+
+
 def snapshot(device: GreeDevice) -> dict[str, Any]:
     """Return what the device reads, the way the entities read it."""
     return {
         key: _plain(value)
         for key, value in {
-            "power": device.power_mode,
-            "mode": device.operation_mode,
-            "fan_speed": device.fan_speed,
-            "turbo": device.feature_turbo,
-            "quiet": device.feature_quiet,
-            "sleep": device.feature_sleep,
-            "smart_heat": device.feature_smart_heat,
-            "energy_saving": device.feature_energy_saving,
-            "humidity_control": device.feature_humidity_control,
-            "humidity_target": device.feature_humidity_control_target,
-            "x_fan": device.feature_x_fan,
-            "light": device.feature_light,
-            "target_temperature": device.target_temperature,
-            "temperature_unit": device.target_temperature_unit,
+            "power": _read(device, Power, "value", False),
+            "mode": _read(device, Mode, "value", OperationMode.auto),
+            "fan_speed": _read(device, Fan, "value", FanSpeed.auto),
+            "turbo": _read(device, Turbo, "value", False),
+            "quiet": _read(device, Quiet, "value", False),
+            "sleep": _read(device, Sleep, "value", SleepMode.disabled),
+            "smart_heat": _read(device, SmartHeat, "value", False),
+            "energy_saving": _read(device, EnergySaving, "value", False),
+            "humidity_control": _read(
+                device, HumidityControl, "value", HumidityControlMode.disabled
+            ),
+            "humidity_target": _read(device, HumidityControl, "target", 15),
+            "x_fan": _read(device, XFan, "value", False),
+            "light": _read(device, Light, "value", False),
+            "target_temperature": _read(device, TargetTemperature, "value", None),
+            "temperature_unit": _read(
+                device, TemperatureUnit, "value", TemperatureUnits.C
+            ),
         }.items()
     }
 
@@ -177,26 +199,26 @@ def snapshot(device: GreeDevice) -> dict[str, Any]:
 
 def set_target_dry_with_target(device: GreeDevice) -> None:
     """Turn target dry on and set a target in the same command."""
-    device.set_feature_humidity_control(HumidityControlMode.target_dry)
-    device.set_feature_humidity_control_target(50)
+    device.features[HumidityControl].set(HumidityControlMode.target_dry)
+    device.features[HumidityControl].set_target(50)
 
 
 def set_half_degree(device: GreeDevice) -> None:
     """Set a half degree with the half degree option on."""
-    device.set_half_degrees(True)
-    device.set_target_temperature(22.5)
+    device.features[TargetTemperature].set_half_degrees(True)
+    device.features[TargetTemperature].set(22.5)
 
 
 def set_whole_degree(device: GreeDevice) -> None:
     """Set a whole degree with the half degree option on."""
-    device.set_half_degrees(True)
-    device.set_target_temperature(23)
+    device.features[TargetTemperature].set_half_degrees(True)
+    device.features[TargetTemperature].set(23)
 
 
 def turbo_then_fan_speed(device: GreeDevice) -> None:
     """Turn turbo on, then pick a fan speed before the push."""
-    device.set_feature_turbo(True)
-    device.set_fan_speed(FanSpeed.medium)
+    device.features[Turbo].set(True)
+    device.features[Fan].set(FanSpeed.medium)
 
 
 #
@@ -1270,74 +1292,74 @@ async def test_the_poll_of_a_zone_controller_unit(
 #
 
 AC_ACTIONS: list[tuple[str, dict[str, Any], Action]] = [
-    ("power_off", {}, lambda d: d.set_power_mode(False)),
+    ("power_off", {}, lambda d: d.features[Power].set(False)),
     (
         "fan_speed_ends_energy_saving",
         {"SvSt": 1},
-        lambda d: d.set_fan_speed(FanSpeed.low),
+        lambda d: d.features[Fan].set(FanSpeed.low),
     ),
     (
         "fan_speed_ends_smart_heat",
         {"Mod": 4, "StHt": 1},
-        lambda d: d.set_fan_speed(FanSpeed.low),
+        lambda d: d.features[Fan].set(FanSpeed.low),
     ),
     (
         "fan_auto_keeps_energy_saving",
         {"SvSt": 1, "WdSpd": 1},
-        lambda d: d.set_fan_speed(FanSpeed.auto),
+        lambda d: d.features[Fan].set(FanSpeed.auto),
     ),
     (
         "mode_change_ends_energy_saving",
         {"SvSt": 1},
-        lambda d: d.set_operation_mode(OperationMode.dry),
+        lambda d: d.features[Mode].set(OperationMode.dry),
     ),
     (
         "mode_change_ends_smart_heat",
         {"Mod": 4, "StHt": 1},
-        lambda d: d.set_operation_mode(OperationMode.cool),
+        lambda d: d.features[Mode].set(OperationMode.cool),
     ),
     (
         "mode_change_ends_humidity_control",
         {"Dmod": 2},
-        lambda d: d.set_operation_mode(OperationMode.dry),
+        lambda d: d.features[Mode].set(OperationMode.dry),
     ),
     (
         "mode_change_ends_all_three",
         {"Mod": 1, "SvSt": 1, "StHt": 1, "Dmod": 2},
-        lambda d: d.set_operation_mode(OperationMode.fan),
+        lambda d: d.features[Mode].set(OperationMode.fan),
     ),
     (
         "mode_change_keeps_turbo",
         {"Tur": 1},
-        lambda d: d.set_operation_mode(OperationMode.fan),
+        lambda d: d.features[Mode].set(OperationMode.fan),
     ),
     (
         "sleep_ends_energy_saving",
         {"SvSt": 1},
-        lambda d: d.set_feature_sleep(SleepMode.normal),
+        lambda d: d.features[Sleep].set(SleepMode.normal),
     ),
     (
         "smart_heat_ends_sleep_and_energy_saving",
         {"Mod": 4, "SlpMod": 1, "SwhSlp": 1, "SvSt": 1},
-        lambda d: d.set_feature_smart_heat(True),
+        lambda d: d.features[SmartHeat].set(True),
     ),
     (
         "energy_saving_ends_sleep_and_smart_heat",
         {"SlpMod": 1, "SwhSlp": 1, "StHt": 1},
-        lambda d: d.set_feature_energy_saving(True),
+        lambda d: d.features[EnergySaving].set(True),
     ),
-    ("turbo_ends_quiet", {"Quiet": 2}, lambda d: d.set_feature_turbo(True)),
-    ("quiet_ends_turbo", {"Tur": 1}, lambda d: d.set_feature_quiet(True)),
-    ("turbo_off", {"Tur": 1}, lambda d: d.set_feature_turbo(False)),
-    ("quiet_off", {"Quiet": 2}, lambda d: d.set_feature_quiet(False)),
+    ("turbo_ends_quiet", {"Quiet": 2}, lambda d: d.features[Turbo].set(True)),
+    ("quiet_ends_turbo", {"Tur": 1}, lambda d: d.features[Quiet].set(True)),
+    ("turbo_off", {"Tur": 1}, lambda d: d.features[Turbo].set(False)),
+    ("quiet_off", {"Quiet": 2}, lambda d: d.features[Quiet].set(False)),
     (
         "smart_dry",
         {},
-        lambda d: d.set_feature_humidity_control(HumidityControlMode.smart_dry),
+        lambda d: d.features[HumidityControl].set(HumidityControlMode.smart_dry),
     ),
     ("target_dry_with_target", {}, set_target_dry_with_target),
-    ("x_fan", {}, lambda d: d.set_feature_xfan(True)),
-    ("light", {}, lambda d: d.set_feature_light(False)),
+    ("x_fan", {}, lambda d: d.features[XFan].set(True)),
+    ("light", {}, lambda d: d.features[Light].set(False)),
     ("half_degree", {}, set_half_degree),
     ("whole_degree", {"Add0.5": 1, "TemRec": 1}, set_whole_degree),
 ]
@@ -1371,13 +1393,13 @@ GUARDS: list[tuple[str, list[GreeProp], dict[str, Any], Action]] = [
         "turbo_without_quiet_configured",
         ALL_BUT_QUIET,
         {"Quiet": 2},
-        lambda d: d.set_feature_turbo(True),
+        lambda d: d.features[Turbo].set(True),
     ),
     (
         "sleep_without_energy_saving_configured",
         ALL_BUT_ENERGY_SAVING,
         {"SvSt": 1},
-        lambda d: d.set_feature_sleep(SleepMode.normal),
+        lambda d: d.features[Sleep].set(SleepMode.normal),
     ),
 ]
 
@@ -1410,36 +1432,36 @@ async def test_a_cross_feature_write_keeps_to_the_capabilities(
 
 ZONE_ACTIONS: list[tuple[str, str, dict[str, Any], Action]] = [
     ("ducted_reads_its_mode", "00", {"Mod": 4}, lambda d: None),
-    ("ducted_turbo_on", "00", {"Mod": 1}, lambda d: d.set_feature_turbo(True)),
+    ("ducted_turbo_on", "00", {"Mod": 1}, lambda d: d.features[Turbo].set(True)),
     (
         "ducted_turbo_off",
         "00",
         {"Mod": 1, "WdSpd": 6},
-        lambda d: d.set_feature_turbo(False),
+        lambda d: d.features[Turbo].set(False),
     ),
     (
         "ducted_turbo_off_while_not_on",
         "00",
         {"Mod": 1, "WdSpd": 3},
-        lambda d: d.set_feature_turbo(False),
+        lambda d: d.features[Turbo].set(False),
     ),
     (
         "ducted_fan_speed_while_turbo",
         "00",
         {"Mod": 1, "WdSpd": 6},
-        lambda d: d.set_fan_speed(FanSpeed.low),
+        lambda d: d.features[Fan].set(FanSpeed.low),
     ),
     (
         "ducted_fan_mode_while_turbo",
         "00",
         {"Mod": 1, "WdSpd": 6},
-        lambda d: d.set_operation_mode(OperationMode.fan),
+        lambda d: d.features[Mode].set(OperationMode.fan),
     ),
     (
         "ducted_heat_while_turbo",
         "00",
         {"Mod": 1, "WdSpd": 6},
-        lambda d: d.set_operation_mode(OperationMode.heat),
+        lambda d: d.features[Mode].set(OperationMode.heat),
     ),
     (
         "ducted_turbo_then_fan_speed",
@@ -1447,8 +1469,8 @@ ZONE_ACTIONS: list[tuple[str, str, dict[str, Any], Action]] = [
         {"Mod": 1, "WdSpd": 3},
         turbo_then_fan_speed,
     ),
-    ("zone_power_off", "01", {}, lambda d: d.set_power_mode(False)),
-    ("zone_target", "01", {}, lambda d: d.set_target_temperature(24)),
+    ("zone_power_off", "01", {}, lambda d: d.features[Power].set(False)),
+    ("zone_target", "01", {}, lambda d: d.features[TargetTemperature].set(24)),
 ]
 
 
