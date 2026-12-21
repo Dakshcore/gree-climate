@@ -6,7 +6,7 @@ from typing import Self, override
 from ..api import QUIET_ON, QUIET_ON_FALLBACK, FanSpeed, GreeProp, OperationMode
 from ..errors import GreeTurboUnavailable, GreeUnsupportedState
 from .base import Feature
-from .mode import Mode
+from .mode import current_mode
 
 
 class Fan(Feature):
@@ -115,9 +115,7 @@ class Turbo(Feature):
 
     def check(self, value: bool) -> None:
         """Refuse to turn turbo on outside its modes. Turning it off is always allowed."""
-        mode = self.device.features.get(Mode)
-        current = OperationMode.auto if mode is None else mode.value
-        if value and current not in self.modes:
+        if value and current_mode(self) not in self.modes:
             raise GreeTurboUnavailable(
                 "Turbo mode is only available under Cool or Heat modes"
             )

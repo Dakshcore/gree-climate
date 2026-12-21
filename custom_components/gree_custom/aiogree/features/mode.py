@@ -51,3 +51,9 @@ class Mode(Feature):
             self.state.set(self.column, self.write_table[mode])
             return
         self.state.set(self.column, mode)
+
+
+def current_mode(feature: Feature) -> OperationMode:
+    """Return the operation mode of the device of a feature, Auto without a mode."""
+    mode = feature.device.features.get(Mode)
+    return OperationMode.auto if mode is None else mode.value

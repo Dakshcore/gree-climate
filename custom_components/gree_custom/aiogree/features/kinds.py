@@ -17,6 +17,7 @@ from ..api import (
     GreeProp,
 )
 from .base import Feature
+from .comfort import AuxiliaryHeat, EnergySaving, Sleep, SmartHeat
 from .fan import Fan, Quiet, Turbo
 from .mode import Mode
 from .power import Beeper, Power, ZoneDamper
@@ -83,6 +84,10 @@ def features_for(kind: DeviceType) -> list[Feature]:
                 Power(),
                 Mode(),
                 Fan(),
+                Sleep(),
+                EnergySaving(),
+                SmartHeat(),
+                AuxiliaryHeat(),
                 Turbo(),
                 Quiet(),
                 Beeper(),
@@ -99,6 +104,10 @@ def features_for(kind: DeviceType) -> list[Feature]:
                 _zone_mode(),
                 # Turbo is fan speed 6 here, see Turbo.
                 Fan(turbo_value=ZONE_CONTROLLER_FAN_TURBO),
+                Sleep(),
+                EnergySaving(),
+                SmartHeat(),
+                AuxiliaryHeat(),
                 Turbo(
                     GreeProp.FAN_SPEED,
                     fan_speed_value=ZONE_CONTROLLER_FAN_TURBO,
@@ -128,6 +137,10 @@ def features_for(kind: DeviceType) -> list[Feature]:
                 _zone_mode(),
                 # Turbo is fan speed 6 here, see Turbo.
                 Fan(turbo_value=ZONE_CONTROLLER_FAN_TURBO),
+                Sleep(),
+                EnergySaving(),
+                SmartHeat(),
+                AuxiliaryHeat(),
                 Turbo(
                     GreeProp.FAN_SPEED,
                     fan_speed_value=ZONE_CONTROLLER_FAN_TURBO,
