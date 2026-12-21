@@ -19,6 +19,7 @@ from ..api import (
 from .base import Feature
 from .comfort import AuxiliaryHeat, EnergySaving, Sleep, SmartHeat
 from .fan import Fan, Quiet, Turbo
+from .humidity import HumidityControl
 from .mode import Mode
 from .power import Beeper, Power, ZoneDamper
 from .sensors import (
@@ -83,6 +84,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
             return [
                 Power(),
                 Mode(),
+                HumidityControl(),
                 Fan(),
                 Sleep(),
                 EnergySaving(),
@@ -102,6 +104,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
             return [
                 Power(),
                 _zone_mode(),
+                HumidityControl(),
                 # Turbo is fan speed 6 here, see Turbo.
                 Fan(turbo_value=ZONE_CONTROLLER_FAN_TURBO),
                 Sleep(),
@@ -135,6 +138,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
             return [
                 ZoneDamper(),
                 _zone_mode(),
+                HumidityControl(),
                 # Turbo is fan speed 6 here, see Turbo.
                 Fan(turbo_value=ZONE_CONTROLLER_FAN_TURBO),
                 Sleep(),

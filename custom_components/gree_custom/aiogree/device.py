@@ -27,28 +27,14 @@ from .api import (
     extract_fw_version,
 )
 from .cloud_api import FirmwareInfoResponse, GreeRegion, gree_get_latest_firmware_info
-from .const import (
-    DEFAULT_DEVICE_USERID,
-    MAX_HUM_COOL_P,
-    MAX_HUM_DRY_P,
-    MIN_HUM_COOL_P,
-    MIN_HUM_DRY_P,
-)
+from .const import DEFAULT_DEVICE_USERID
 from .device_api_client import DeviceApiClient
 from .device_state import DeviceState
-from .errors import (
-    GreeBindingError,
-    GreeConnectionError,
-    GreeContinuousDryUnavailable,
-    GreeError,
-    GreeHumidityControlTargetUnavailable,
-    GreeHumidityControlUnavailable,
-    GreeProtocolError,
-    GreeSmartDryUnavailable,
-)
+from .errors import GreeBindingError, GreeConnectionError, GreeError, GreeProtocolError
 from .features import Beeper, Feature, FeatureSet, Power, features_for
 from .features.comfort import AuxiliaryHeat, EnergySaving, Sleep, SmartHeat
 from .features.fan import Fan, Quiet, Turbo
+from .features.humidity import HumidityControl
 from .features.mode import Mode
 from .features.sensors import (
     CompressorFrequency,
@@ -72,11 +58,7 @@ from .features.switches import (
     XFan,
 )
 from .features.temperature import TargetTemperature, TemperatureUnit
-from .helpers import (
-    gree_get_target_humidity_p,
-    gree_get_target_humidity_prop_from_p,
-    redact_str,
-)
+from .helpers import redact_str
 from .transport import GreeBaseTransport
 from .transport_mqtt import GreeMqttTransport
 from .transport_udp import GreeUdpTransport
@@ -127,10 +109,6 @@ class GreeDevice:
         self._firmware_protocol_version: str = ""
 
         self._device_type: DeviceType = DeviceType.AC_UNIT
-
-        # The last raw Dwet seen in target_dry, per operation mode. See
-        # _remember_humidity_target.
-        self._humidity_targets: dict[OperationMode, int] = {}
 
         self._state = DeviceState(
             device_id=self.unique_id, capabilities=self._capabilities
@@ -301,8 +279,6 @@ class GreeDevice:
     def _process_new_state(self, status: dict[str, str]) -> None:
         """Take a polled or pushed status, and let the features look at it."""
         self._state.process_new_state(status)
-
-        self._learn_humidity_target(status)
 
         for feature in self._features:
             feature.on_status(status)
@@ -694,15 +670,6 @@ class GreeDevice:
 
         for feature in self._kind_features:
             feature.prune()
-
-        # As far as it is known, both values at 0 is not a valid combination.
-        if (
-            GreeProp.FEATURE_HUMIDITY_CONTROL in self._state.polled_properties
-            and self._state.get(GreeProp.FEATURE_HUMIDITY_CONTROL, 0) == 0
-            and self._state.get(GreeProp.FEATURE_HUMIDITY_TARGET, 0) == 0
-        ):
-            self._state.remove(GreeProp.FEATURE_HUMIDITY_CONTROL)
-            self._state.remove(GreeProp.FEATURE_HUMIDITY_TARGET)
 
         # Last, so detection is done on the full poll list. Some units do not
         # answer a command that holds certain columns (issue 633), so a column
@@ -1381,16 +1348,7 @@ class GreeDevice:
     @property
     def feature_humidity_control(self) -> HumidityControlMode:
         """Returns the current humidity control mode."""
-
-        # HumidityControlMode.target_dry is 0 and disabled is 15, so a missing
-        # value has to be told apart from a real 0. Falling back with "or" would
-        # read every target_dry device as disabled.
-        raw_value = self._state.get(GreeProp.FEATURE_HUMIDITY_CONTROL)
-
-        if raw_value is None:
-            return HumidityControlMode.disabled
-
-        return HumidityControlMode(raw_value)
+        return self._kind_features[HumidityControl].value
 
     def set_feature_humidity_control(self, mode: HumidityControlMode) -> None:
         """Set the Humidy Control mode.
@@ -1398,138 +1356,17 @@ class GreeDevice:
         `HumidityControlMode.smart_dry` is only available under `Cool` mode.
         `HumidityControlMode.continuous_dry`  is only available under `Dry` mode.
         """
-
-        if mode != HumidityControlMode.disabled and self.operation_mode not in (
-            OperationMode.cool,
-            OperationMode.dry,
-        ):
-            raise GreeHumidityControlUnavailable(
-                "Humidity Control is only available in Cool and Dry modes"
-            )
-
-        if (
-            mode == HumidityControlMode.smart_dry
-            and self.operation_mode is not OperationMode.cool
-        ):
-            raise GreeSmartDryUnavailable(
-                "Smart Dry is only available in Cool operation mode"
-            )
-
-        if (
-            mode is HumidityControlMode.continuous_dry
-            and self.operation_mode is not OperationMode.dry
-        ):
-            raise GreeContinuousDryUnavailable(
-                "Continuous Dry is only available in Dry operation mode"
-            )
-
-        # Sending the same mode again would reset Dwet to the lowest value and
-        # lose the target of the user. Restore Entities does this at each start.
-        if mode is self.feature_humidity_control:
-            return
-
-        match mode:
-            case HumidityControlMode.disabled:
-                target = 0
-
-            case HumidityControlMode.target_dry:
-                target = self._recall_humidity_target()
-
-            case HumidityControlMode.smart_dry | HumidityControlMode.continuous_dry:
-                # The Gree app sends the lowest target of the mode: 40 % (Dwet
-                # 5) for smart in Cool, 30 % (Dwet 3) for continuous in Dry.
-                low, high = self._humidity_target_range()
-                target = gree_get_target_humidity_prop_from_p(low, low, high)
-
-        self._state.update(
-            {
-                GreeProp.FEATURE_HUMIDITY_CONTROL: mode.value,
-                GreeProp.FEATURE_HUMIDITY_TARGET: target,
-            }
-        )
+        humidity_control = self._kind_features[HumidityControl]
+        humidity_control.check(mode)
+        humidity_control.write(mode)
 
     @property
     def feature_humidity_control_target(self) -> int:
         """Return the current set target humidity value."""
-
-        raw_value: int | None = self._state.get(GreeProp.FEATURE_HUMIDITY_TARGET, 0)
-        return gree_get_target_humidity_p(raw_value or 0)
+        return self._kind_features[HumidityControl].target
 
     def set_feature_humidity_control_target(
         self, humidity_target_percentage: int
     ) -> None:
-        """Set the target humidity percentage (in multiples of 5).
-
-        Cool mode range: 40-80.
-        Dry mode range: 30-70.
-        """
-
-        if self.feature_humidity_control is not HumidityControlMode.target_dry:
-            raise GreeHumidityControlTargetUnavailable(
-                "Humidity Control with a target humidity is only available in Normal Dry mode"
-            )
-
-        if self.operation_mode == OperationMode.cool:
-            target = gree_get_target_humidity_prop_from_p(
-                humidity_target_percentage, MIN_HUM_COOL_P, MAX_HUM_COOL_P
-            )
-        else:
-            target = gree_get_target_humidity_prop_from_p(
-                humidity_target_percentage, MIN_HUM_DRY_P, MAX_HUM_DRY_P
-            )
-
-        self._state.set(GreeProp.FEATURE_HUMIDITY_TARGET, target)
-        self._remember_humidity_target(self.operation_mode, target)
-
-    def _humidity_target_range(self) -> tuple[int, int]:
-        """Return the lowest and highest target percentage of the current mode."""
-        if self.operation_mode == OperationMode.cool:
-            return MIN_HUM_COOL_P, MAX_HUM_COOL_P
-        return MIN_HUM_DRY_P, MAX_HUM_DRY_P
-
-    # The target humidity per mode. Turning Humidity Control off sends Dwet 0,
-    # and a mode change turns it off, so target_dry would always start at the
-    # lowest value. The integration keeps the last target of Cool and of Dry
-    # in memory, until Home Assistant restarts.
-
-    def _remember_humidity_target(self, mode: OperationMode, raw_value: int) -> None:
-        """Keep the raw Dwet of target_dry for Cool or Dry."""
-        if mode in (OperationMode.cool, OperationMode.dry):
-            self._humidity_targets[mode] = raw_value
-
-    def _learn_humidity_target(self, status: Mapping[str, Any]) -> None:
-        """Remember a target the unit reports in target_dry.
-
-        In smart and continuous Dwet is not a target of the user, so only
-        target_dry counts.
-        Values that wait to be sent or confirmed may mix two modes, so a status
-        is skipped then.
-        """
-        if (
-            GreeProp.FEATURE_HUMIDITY_TARGET not in status
-            or self._state.pending
-            or self.has_held_values
-            or self._state.get(GreeProp.FEATURE_HUMIDITY_CONTROL)
-            != HumidityControlMode.target_dry.value
-            or (raw_value := self._state.get(GreeProp.FEATURE_HUMIDITY_TARGET)) is None
-        ):
-            return
-
-        try:
-            mode = self.operation_mode
-        except ValueError:
-            # An unknown mode must not make the poll fail.
-            return
-
-        self._remember_humidity_target(mode, raw_value)
-
-    def _recall_humidity_target(self) -> int:
-        """Return the raw Dwet to send when target_dry is turned on.
-
-        That is the last target of the current mode, kept in the range of the
-        mode, or the lowest value of the mode when there is none.
-        """
-        low, high = self._humidity_target_range()
-        raw_value = self._humidity_targets.get(self.operation_mode)
-        percentage = low if raw_value is None else gree_get_target_humidity_p(raw_value)
-        return gree_get_target_humidity_prop_from_p(percentage, low, high)
+        """Set the target humidity percentage (in multiples of 5)."""
+        self._kind_features[HumidityControl].set_target(humidity_target_percentage)
