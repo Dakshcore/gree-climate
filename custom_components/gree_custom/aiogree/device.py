@@ -68,6 +68,7 @@ from .features.sensors import (
     OutdoorTemperature,
     RoomTemperature,
 )
+from .features.swing import HorizontalSwing, VerticalSwing
 from .features.switches import (
     AntiDirectBlow,
     FreshAir,
@@ -1108,25 +1109,20 @@ class GreeDevice:
     @property
     def vertical_swing_mode(self) -> VerticalSwingMode:
         """Return the current vertical swing setting."""
-        return VerticalSwingMode(
-            self._state.get(GreeProp.SWING_VERTICAL) or VerticalSwingMode.default.value
-        )
+        return self._kind_features[VerticalSwing].value
 
     def set_vertical_swing_mode(self, swing_mode: VerticalSwingMode) -> None:
         """Set the device vertical swing mode."""
-        self._state.set(GreeProp.SWING_VERTICAL, swing_mode)
+        self._kind_features[VerticalSwing].set(swing_mode)
 
     @property
     def horizontal_swing_mode(self) -> HorizontalSwingMode:
         """Return the current horizontal swing setting."""
-        return HorizontalSwingMode(
-            self._state.get(GreeProp.SWING_HORIZONTAL)
-            or HorizontalSwingMode.default.value
-        )
+        return self._kind_features[HorizontalSwing].value
 
     def set_horizontal_swing_mode(self, swing_mode: HorizontalSwingMode) -> None:
         """Set the device horizontal swing mode."""
-        self._state.set(GreeProp.SWING_HORIZONTAL, swing_mode)
+        self._kind_features[HorizontalSwing].set(swing_mode)
 
     @property
     def supports_temperature_unit_change(self) -> bool:

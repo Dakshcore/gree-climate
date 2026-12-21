@@ -23,6 +23,7 @@ from .sensors import (
     OutdoorTemperature,
     RoomTemperature,
 )
+from .swing import HorizontalSwing, VerticalSwing
 from .switches import AntiDirectBlow, FreshAir, Health, Light, LightSensor, UvLamp, XFan
 from .temperature import TargetTemperature, TemperatureUnit
 
@@ -70,6 +71,8 @@ def features_for(kind: DeviceType) -> list[Feature]:
                 TargetTemperature(),
                 TemperatureUnit(),
                 *_switches(),
+                VerticalSwing(),
+                HorizontalSwing(),
             ]
         case DeviceType.ZONE_CONTROLLER:
             return [
@@ -87,6 +90,8 @@ def features_for(kind: DeviceType) -> list[Feature]:
                 # Its unit column sets the unit of the whole system.
                 TemperatureUnit(changeable_without_bit=True),
                 *_switches(),
+                VerticalSwing(),
+                HorizontalSwing(),
             ]
         case DeviceType.ZONE:
             return [
@@ -96,4 +101,6 @@ def features_for(kind: DeviceType) -> list[Feature]:
                 TargetTemperature(default_half_degrees=True),
                 TemperatureUnit(),
                 *_switches(),
+                VerticalSwing(),
+                HorizontalSwing(),
             ]
