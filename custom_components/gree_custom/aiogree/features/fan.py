@@ -1,9 +1,9 @@
 """The fan speed, turbo and quiet."""
 
 from collections.abc import Collection, Mapping, Sequence
-from typing import override
+from typing import Self, override
 
-from ..api import FanSpeed, GreeProp, OperationMode
+from ..api import QUIET_ON, QUIET_ON_FALLBACK, FanSpeed, GreeProp, OperationMode
 from ..errors import GreeTurboUnavailable, GreeUnsupportedState
 from .base import Feature
 from .mode import Mode
@@ -132,3 +132,60 @@ class Turbo(Feature):
             self.state.set(self.column, self.fan_speed_value)
         elif self.value:
             self.state.set(self.column, self.fan_speed_after)
+
+
+class Quiet(Feature):
+    """Quiet: the fan at its most quiet speed.
+
+    The Gree app sends 2, not 1, to turn it on. On some units Quiet 1 does not
+    make the unit quiet (issue 491), so do not change this to an on/off
+    column. Some units never answer a command with Quiet 2, but take 1 (issue
+    633). The push code of the device tries the fallback value once and tells
+    this feature when the unit took it (use_fallback). That is kept in memory
+    only, so each start tries again.
+    """
+
+    def __init__(
+        self,
+        column: GreeProp = GreeProp.FEAT_QUIET_MODE,
+        *,
+        on_value: int = QUIET_ON,
+        fallback_value: int = QUIET_ON_FALLBACK,
+    ) -> None:
+        """Set up quiet.
+
+        Args:
+            column: The quiet column.
+            on_value: The value that turns quiet on.
+            fallback_value: The value to try when a command with on_value gets
+                no answer.
+
+        """
+        super().__init__([column])
+        self.column = column
+        self.on_value = on_value
+        self.fallback_value = fallback_value
+        self._uses_fallback = False
+
+    @override
+    def adopt(self, previous: Self) -> None:
+        """Keep the value the unit takes, until the integration starts again."""
+        self._uses_fallback = previous._uses_fallback
+
+    @property
+    def value_when_on(self) -> int:
+        """Return the value that turns quiet on for this unit now."""
+        return self.fallback_value if self._uses_fallback else self.on_value
+
+    def use_fallback(self) -> None:
+        """Turn quiet on with the fallback value from now on."""
+        self._uses_fallback = True
+
+    @property
+    def value(self) -> bool:
+        """Return True if quiet is on. Any value other than 0 means on: units report 1 or 2."""
+        return self.state.get_bool(self.column)
+
+    def set(self, value: bool) -> None:
+        """Write the quiet column."""
+        self.state.set(self.column, self.value_when_on if value else 0)

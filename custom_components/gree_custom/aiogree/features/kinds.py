@@ -17,7 +17,7 @@ from ..api import (
     GreeProp,
 )
 from .base import Feature
-from .fan import Fan, Turbo
+from .fan import Fan, Quiet, Turbo
 from .mode import Mode
 from .power import Beeper, Power, ZoneDamper
 from .sensors import (
@@ -84,6 +84,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
                 Mode(),
                 Fan(),
                 Turbo(),
+                Quiet(),
                 Beeper(),
                 *_sensors(),
                 TargetTemperature(),
@@ -104,6 +105,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
                     answers_for_turbo_column=True,
                     off_outside_modes=True,
                 ),
+                Quiet(),
                 Beeper(),
                 *_sensors(),
                 # The ducted unit answers StTem and StFahFlg, always with 0.
@@ -131,6 +133,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
                     fan_speed_value=ZONE_CONTROLLER_FAN_TURBO,
                     off_outside_modes=True,
                 ),
+                Quiet(),
                 Beeper(),
                 *_sensors(),
                 TargetTemperature(default_half_degrees=True),

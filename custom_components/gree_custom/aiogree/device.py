@@ -9,8 +9,6 @@ from aiomqtt import MqttError
 from packaging.version import Version
 
 from .api import (
-    QUIET_ON,
-    QUIET_ON_FALLBACK,
     ZONE_CONTROLLER_AC_UNIT_SUFFIX,
     ZONE_CONTROLLER_NAME_PREFIX,
     AuxiliaryHeatMode,
@@ -52,7 +50,7 @@ from .errors import (
     GreeSmartHeatUnavailable,
 )
 from .features import Beeper, Feature, FeatureSet, Power, features_for
-from .features.fan import Fan, Turbo
+from .features.fan import Fan, Quiet, Turbo
 from .features.mode import Mode
 from .features.sensors import (
     CompressorFrequency,
@@ -114,10 +112,8 @@ class GreeDevice:
 
         self._capabilities: list[GreeProp] = capabilities or list(GreeProp)
 
-        # The value that turns Quiet on, and whether QUIET_ON_FALLBACK was
-        # tried. Kept in memory only, so each start tries again (issue 633).
-        # See _quiet_fallback_applies.
-        self._quiet_on_value: int = QUIET_ON
+        # Whether the Quiet fallback was tried. Kept in memory only, so each
+        # start tries again (issue 633). See _quiet_fallback_applies.
         self._quiet_fallback_tried: bool = False
 
         # The values of the last push that failed, for requeue_failed_values.
@@ -558,7 +554,7 @@ class GreeDevice:
 
             await self.fetch_device_status()
             if applied is not sent:
-                self._learn_quiet_value()
+                self._learn_quiet_value(applied)
             self._log_unconfirmed_values(applied)
 
         except GreeConnectionError, GreeProtocolError:
@@ -605,30 +601,33 @@ class GreeDevice:
         """Send the values in one command.
 
         Returns the values of the command the unit answered. That is `sent`
-        itself, or a copy with Quiet QUIET_ON_FALLBACK, see
+        itself, or a copy with the fallback value of Quiet, see
         _quiet_fallback_applies.
         """
         try:
             await self._api.set_props({k.value: v for k, v in sent.items()})
         except GreeConnectionError:
-            if not self._quiet_fallback_applies(sent):
+            quiet = self._features.get(Quiet)
+            if quiet is None or not self._quiet_fallback_applies(quiet, sent):
                 raise
         else:
             return sent
 
         self._quiet_fallback_tried = True
-        retry = {**sent, GreeProp.FEAT_QUIET_MODE: QUIET_ON_FALLBACK}
+        retry = {**sent, quiet.column: quiet.fallback_value}
         _LOGGER.info(
             "[%s:%s] No answer to a command with Quiet %d. Sending it again with Quiet %d",
             self.unique_id,
             self.transport,
-            QUIET_ON,
-            QUIET_ON_FALLBACK,
+            quiet.on_value,
+            quiet.fallback_value,
         )
         await self._api.set_props({k.value: v for k, v in retry.items()})
         return retry
 
-    def _quiet_fallback_applies(self, sent: Mapping[GreeProp, int]) -> bool:
+    def _quiet_fallback_applies(
+        self, quiet: Quiet, sent: Mapping[GreeProp, int]
+    ) -> bool:
         """Return True when a command without an answer is worth a Quiet 1 try.
 
         Some units never answer a command with Quiet 2, but answer and take
@@ -636,35 +635,40 @@ class GreeDevice:
         runs at most once per start: the unit must still answer a status read,
         or it is offline and not refusing Quiet. A unit whose reads may be
         stale (a sub-unit, read from the gateway cache) is left out, because
-        the read cannot confirm Quiet 1. So is a unit in Energy Saving or Smart Heat: it ignores Quiet,
-        so the read cannot confirm Quiet 1 and the one try would be wasted.
+        the read cannot confirm Quiet 1. So is a unit in Energy Saving or
+        Smart Heat: it ignores Quiet, so the read cannot confirm Quiet 1 and
+        the one try would be wasted.
         """
         return (
-            sent.get(GreeProp.FEAT_QUIET_MODE) == QUIET_ON
+            sent.get(quiet.column) == quiet.on_value
             and not self._quiet_fallback_tried
             and not self._api.reads_may_be_stale
             and not (self.feature_energy_saving or self.feature_smart_heat)
             and self.available
         )
 
-    def _learn_quiet_value(self) -> None:
-        """Keep Quiet QUIET_ON_FALLBACK when the read after it shows Quiet on."""
-        if self._state.raw.get(GreeProp.FEAT_QUIET_MODE, 0):
-            self._quiet_on_value = QUIET_ON_FALLBACK
+    def _learn_quiet_value(self, applied: Mapping[GreeProp, int]) -> None:
+        """Keep the Quiet fallback value when the read after it shows Quiet on."""
+        quiet = self._features.get(Quiet)
+        if quiet is None or quiet.column not in applied:
+            return
+
+        if self._state.raw.get(quiet.column, 0):
+            quiet.use_fallback()
             _LOGGER.warning(
                 "[%s] The unit does not answer a command with Quiet %d, but takes Quiet %d. Using %d to turn Quiet on until the integration starts again",
                 self.unique_id,
-                QUIET_ON,
-                QUIET_ON_FALLBACK,
-                QUIET_ON_FALLBACK,
+                quiet.on_value,
+                quiet.fallback_value,
+                quiet.fallback_value,
             )
             return
 
         _LOGGER.info(
             "[%s] The unit answered Quiet %d, but reports Quiet off. Keeping Quiet %d",
             self.unique_id,
-            QUIET_ON_FALLBACK,
-            QUIET_ON,
+            quiet.fallback_value,
+            quiet.on_value,
         )
 
     def requeue_failed_values(self) -> None:
@@ -1279,7 +1283,7 @@ class GreeDevice:
 
         Any value other than 0 means Quiet is on. Units report 1 or 2.
         """
-        return self._state.get_bool(GreeProp.FEAT_QUIET_MODE)
+        return self._kind_features[Quiet].value
 
     def set_feature_quiet(self, value: bool) -> None:
         """Set the quiet mode state.
@@ -1287,10 +1291,8 @@ class GreeDevice:
         This mode is ignored until Energy Saving or Smart Heat features are disabled.
         """
 
-        # The Gree app sends 2, not 1. On some units Quiet 1 does not make the
-        # unit quiet (issue #491), so do not change this back to set_bool(). A unit that
-        # never answers Quiet 2 gets 1 once it took it (issue 633).
-        self._state.set(GreeProp.FEAT_QUIET_MODE, self._quiet_on_value if value else 0)
+        # The Gree app sends 2, not 1. See Quiet.
+        self._kind_features[Quiet].set(value)
 
         # Quiet and Turbo exclude each other, as in the Gree app: Quiet on turns
         # Turbo off. Only for a unit that has Turbo, so no unknown column is sent.
