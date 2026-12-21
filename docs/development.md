@@ -86,6 +86,8 @@ and says what to report.
 | `test_discovery_vrf.py` | A gateway with sub-devices: the three request forms, joining their lists, both reply shapes, gateways side by side |
 | `test_discovery_merge.py` | Cloud discovery and merging it with the local list |
 | `test_cloud_api.py` | Login, homes, devices, duplicates, firmware info |
+| `test_kind_pins.py` | What each kind of unit polls and sends, recorded before the feature components: the ordered poll columns of a standalone unit (with and without Quiet configured), a VRF unit, the ducted unit and a zone, and the commands one user action sends in wire order, with what the device reads after it. Every device call goes through `act()` and `snapshot()` |
+| `test_features.py` | The feature components: lookup with `get()` and `[]`, the filter after the bind, `adopt()` at a new bind, the hold hook, the allowed fan speeds, and the guard of `on_user_write` |
 | `test_device_state.py` | Reads, pending values, held values and their TTL, what counts as supported, pruning |
 | `test_device_api_client.py` | Bind and its log levels, the column probe (its order, the test unit, silence above the limit, a module that drops off the network after a large request, issue 691), diagnostic sweeps and the canary, listeners, one bind shared by the sub-units of a controller |
 | `test_device.py` | The poll cycle, a bind on a unit that drops off the network after a large request (issue 691), the second status read at bind over the cloud, a copy of an empty info sweep reply at bind (replay of a 5.0.9 log), a V2 info reply that is not UTF-8, a failed first status that takes the device off the transport, a failed command and the Quiet fallback, and the rules between features |

@@ -19,7 +19,7 @@ Older releases (4.x) used the domain `gree` and a different code base. `migratio
 
 | Task | Read |
 |---|---|
-| Find where code lives, how a device is set up, how state and availability work | [docs/architecture.md](docs/architecture.md) |
+| Find where code lives, how a device is set up, the feature components of each kind of unit, how state and availability work | [docs/architecture.md](docs/architecture.md) |
 | Touch encryption, requests, batching, discovery, MACs or cloud | [docs/protocol.md](docs/protocol.md) |
 | Read or change the config entry, add a config option | [docs/config-entry.md](docs/config-entry.md) |
 | Set up the devcontainer, run lint, test against a device, read debug logs, translations, releases | [docs/development.md](docs/development.md) |
