@@ -59,7 +59,7 @@ from .errors import (
     GreeSmartHeatUnavailable,
     GreeTurboUnavailable,
 )
-from .features import Feature, FeatureSet, features_for
+from .features import Beeper, Feature, FeatureSet, Power, features_for
 from .helpers import (
     TempOffsetResolver,
     gree_get_target_humidity_p,
@@ -145,8 +145,6 @@ class GreeDevice:
             )
             for prop, (low, high) in TELEMETRY_TEMPERATURE_WINDOWS_C.items()
         }
-        self._beeper = False
-
         # The value that turns Quiet on, and whether QUIET_ON_FALLBACK was
         # tried. Kept in memory only, so each start tries again (issue 633).
         # See _quiet_fallback_applies.
@@ -588,14 +586,11 @@ class GreeDevice:
             self._state.clear_pending()
             return
 
-        # Theoretically, the device saves the beeper value when the property is sent with others,
-        # however remote commands overwrite the value to enable the beeper, so here we force our state.
-        # Only with the beeper feature: some units do not answer a command
-        # that holds these columns (issue 633).
-        if self.supports_property(GreeProp.BEEPER):
-            self._state.set(GreeProp.BEEPER, 0 if self._beeper else 1)
-        if self.supports_property(GreeProp.BEEPER_NEW):
-            self._state.set(GreeProp.BEEPER_NEW, 1 if self._beeper else 0)
+        # A remote command turns the beeper on again, so the setting rides
+        # along with every command. See Beeper.
+        beeper = self._features.get(Beeper)
+        if beeper is not None:
+            beeper.write()
 
         sent = dict(self._state.pending)
         try:
@@ -1115,11 +1110,11 @@ class GreeDevice:
     @property
     def beeper(self) -> bool:
         """Return True if the device beeper is enabled."""
-        return self._beeper
+        return self._kind_features[Beeper].value
 
     def set_beeper(self, value: bool) -> None:
         """Set the device beeper state."""
-        self._beeper = value
+        self._kind_features[Beeper].set(value)
 
     @property
     def indoors_temperature_c(self) -> int | None:
@@ -1258,11 +1253,11 @@ class GreeDevice:
     @property
     def power_mode(self) -> bool:
         """Return the current power mode."""
-        return self._state.get_bool(GreeProp.POWER)
+        return self._kind_features[Power].value
 
     def set_power_mode(self, value: bool) -> None:
         """Set the device power mode."""
-        self._state.set_bool(GreeProp.POWER, value)
+        self._kind_features[Power].set(value)
 
     @property
     def operation_mode(self) -> OperationMode:

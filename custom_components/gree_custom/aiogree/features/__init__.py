@@ -6,5 +6,6 @@ unit.
 
 from .base import Feature, FeatureSet
 from .kinds import features_for
+from .power import Beeper, Power, ZoneDamper
 
-__all__ = ["Feature", "FeatureSet", "features_for"]
+__all__ = ["Beeper", "Feature", "FeatureSet", "Power", "ZoneDamper", "features_for"]

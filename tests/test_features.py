@@ -11,7 +11,7 @@ from aiogree import device as device_module
 from aiogree.api import DeviceType, GreeProp
 from aiogree.device import GreeDevice
 from aiogree.errors import GreeError, GreeFeatureUnavailable
-from aiogree.features import Feature, FeatureSet
+from aiogree.features import Beeper, Feature, FeatureSet
 from aiogree.transport_udp import GreeUdpTransport
 import pytest
 
@@ -183,7 +183,9 @@ async def test_a_feature_with_a_hold_keeps_its_value_on_a_standalone_unit(
     unit: FakeGreeDevice, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hold hook of a feature works without a gateway. No real feature uses it yet."""
-    monkeypatch.setattr(device_module, "features_for", lambda kind: [HeldPower()])
+    monkeypatch.setattr(
+        device_module, "features_for", lambda kind: [HeldPower(), Beeper()]
+    )
     device = GreeDevice(name="Study", mac_addr=unit.mac)
     transport = await bind(device, unit)
     try:

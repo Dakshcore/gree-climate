@@ -11,14 +11,15 @@ docs/architecture.md, section Feature components.
 
 from ..api import DeviceType
 from .base import Feature
+from .power import Beeper, Power, ZoneDamper
 
 
 def features_for(kind: DeviceType) -> list[Feature]:
     """Return a new list of the features of this kind of unit."""
     match kind:
         case DeviceType.AC_UNIT | DeviceType.VRF_UNIT:
-            return []
+            return [Power(), Beeper()]
         case DeviceType.ZONE_CONTROLLER:
-            return []
+            return [Power(), Beeper()]
         case DeviceType.ZONE:
-            return []
+            return [ZoneDamper(), Beeper()]
