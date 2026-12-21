@@ -9,7 +9,7 @@ The order of a list is the order in which the rules between features run, see
 docs/architecture.md, section Feature components.
 """
 
-from ..api import DeviceType
+from ..api import DeviceType, GreeProp
 from .base import Feature
 from .power import Beeper, Power, ZoneDamper
 from .sensors import (
@@ -23,6 +23,7 @@ from .sensors import (
     OutdoorTemperature,
     RoomTemperature,
 )
+from .temperature import TargetTemperature, TemperatureUnit
 
 
 def _sensors() -> list[Feature]:
@@ -48,8 +49,34 @@ def features_for(kind: DeviceType) -> list[Feature]:
     """Return a new list of the features of this kind of unit."""
     match kind:
         case DeviceType.AC_UNIT | DeviceType.VRF_UNIT:
-            return [Power(), Beeper(), *_sensors()]
+            return [
+                Power(),
+                Beeper(),
+                *_sensors(),
+                TargetTemperature(),
+                TemperatureUnit(),
+            ]
         case DeviceType.ZONE_CONTROLLER:
-            return [Power(), Beeper(), *_sensors()]
+            return [
+                Power(),
+                Beeper(),
+                *_sensors(),
+                # The ducted unit answers StTem and StFahFlg, always with 0.
+                # It has no target temperature of its own, each zone has one.
+                TargetTemperature(
+                    ignored_columns=(
+                        GreeProp.TARGET_TEMPERATURE_2,
+                        GreeProp.TARGET_TEMPERATURE_BIT_2,
+                    )
+                ),
+                # Its unit column sets the unit of the whole system.
+                TemperatureUnit(changeable_without_bit=True),
+            ]
         case DeviceType.ZONE:
-            return [ZoneDamper(), Beeper(), *_sensors()]
+            return [
+                ZoneDamper(),
+                Beeper(),
+                *_sensors(),
+                TargetTemperature(default_half_degrees=True),
+                TemperatureUnit(),
+            ]

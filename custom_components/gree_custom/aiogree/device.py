@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Mapping
 import logging
-import math
 from typing import Any
 
 from aiomqtt import MqttError
@@ -12,7 +11,6 @@ from packaging.version import Version
 from .api import (
     QUIET_ON,
     QUIET_ON_FALLBACK,
-    TARGET_TEMPERATURE_OFFSETS,
     ZONE_CONTROLLER_AC_UNIT_SUFFIX,
     ZONE_CONTROLLER_FAN_TURBO,
     ZONE_CONTROLLER_MODES,
@@ -70,13 +68,10 @@ from .features.sensors import (
     OutdoorTemperature,
     RoomTemperature,
 )
+from .features.temperature import TargetTemperature, TemperatureUnit
 from .helpers import (
     gree_get_target_humidity_p,
     gree_get_target_humidity_prop_from_p,
-    gree_get_target_temp_props_from_c,
-    gree_get_target_temp_props_from_f,
-    gree_get_target_temperature_c,
-    gree_get_target_temperature_f,
     redact_str,
 )
 from .transport import GreeBaseTransport
@@ -131,17 +126,6 @@ class GreeDevice:
         self._firmware_protocol_version: str = ""
 
         self._device_type: DeviceType = DeviceType.AC_UNIT
-
-        # The column of each group that the device answers, see
-        # _remove_unsupported_props. None until the first bind, or when the
-        # device answers none of them.
-        self._target_temp_prop: GreeProp | None = None
-        self._target_temp_bit_prop: GreeProp | None = None
-        self._temp_unit_prop: GreeProp | None = None
-
-        # The user option "Use half-degrees °C". None when the user made no
-        # choice: see default_half_degrees.
-        self._half_degrees: bool | None = None
 
         # The last raw Dwet seen in target_dry, per operation mode. See
         # _remember_humidity_target.
@@ -702,26 +686,6 @@ class GreeDevice:
         for feature in self._kind_features:
             feature.prune()
 
-        self._drop_zone_controller_targets()
-
-        # 0 is a valid value in these groups: StTem 0 is 16 degrees Celsius,
-        # the bits are 0 or 1, and unit 0 is Celsius. So only a column that
-        # the device does not answer is missing.
-        self._target_temp_prop = self._state.invalidate_missing_property_group(
-            [GreeProp.TARGET_TEMPERATURE_1, GreeProp.TARGET_TEMPERATURE_2],
-            missing_value=-1,
-        )
-
-        self._target_temp_bit_prop = self._state.invalidate_missing_property_group(
-            [GreeProp.TARGET_TEMPERATURE_BIT_1, GreeProp.TARGET_TEMPERATURE_BIT_2],
-            missing_value=-1,
-        )
-
-        self._temp_unit_prop = self._state.invalidate_missing_property_group(
-            [GreeProp.TARGET_TEMPERATURE_UNIT_1, GreeProp.TARGET_TEMPERATURE_UNIT_2],
-            missing_value=-1,
-        )
-
         # As far as it is known, both values at 0 is not a valid combination.
         if (
             GreeProp.FEATURE_HUMIDITY_CONTROL in self._state.polled_properties
@@ -735,19 +699,6 @@ class GreeDevice:
         # answer a command that holds certain columns (issue 633), so a column
         # that no configured feature needs is neither polled nor written.
         self._state.apply_capabilities()
-
-    def _drop_zone_controller_targets(self) -> None:
-        """Drop the target temperature columns a zone controller answers with 0."""
-        # The ducted unit of a zone controller answers StTem and StFahFlg too,
-        # always with 0, the same as a zone set to 16 degrees Celsius. It has
-        # no target temperature of its own, each zone has one.
-        if self._device_type is DeviceType.ZONE_CONTROLLER:
-            for prop in (
-                GreeProp.TARGET_TEMPERATURE_2,
-                GreeProp.TARGET_TEMPERATURE_BIT_2,
-            ):
-                if prop in self._state.polled_properties:
-                    self._state.remove(prop)
 
     def gather_diagnostics(self) -> dict[str, Any]:
         """Return diagnostic info for the device."""
@@ -1170,200 +1121,63 @@ class GreeDevice:
 
     @property
     def supports_temperature_unit_change(self) -> bool:
-        """Return True if the unit can be switched between Celsius and Fahrenheit.
-
-        The target temperature column is always Celsius. Only the bit column
-        tells the Fahrenheit degrees apart, so a unit without a bit is Celsius
-        only. The ducted unit of a zone controller is the exception: it has no
-        target temperature and no bit of its own, but its unit column sets the
-        unit of the whole system, and the zones do have the bit.
-        """
-        if self._temp_unit_prop is None:
-            return False
-        return (
-            self._target_temp_bit_prop is not None
-            or self._device_type is DeviceType.ZONE_CONTROLLER
-        )
+        """Return True if the unit can be switched between Celsius and Fahrenheit."""
+        return self._kind_features[TemperatureUnit].changeable
 
     @property
     def target_temperature_unit(self) -> TemperatureUnits:
-        """Return the units of the target temperature.
-
-        Celsius when the unit cannot change units, see
-        supports_temperature_unit_change.
-        """
-        if self._temp_unit_prop is None or not self.supports_temperature_unit_change:
-            return TemperatureUnits.C
-        return TemperatureUnits(
-            self._state.get(self._temp_unit_prop) or TemperatureUnits.C.value
-        )
+        """Return the units of the target temperature."""
+        return self._kind_features[TemperatureUnit].value
 
     def set_target_temperature_unit(self, units: TemperatureUnits) -> None:
         """Set the units of the target temperature."""
-        if self._temp_unit_prop is None or not self.supports_temperature_unit_change:
-            _LOGGER.warning(
-                "[%s] The device cannot change its temperature unit", self.unique_id
-            )
-            return
-        self._state.set(self._temp_unit_prop, units)
+        self._kind_features[TemperatureUnit].set(units)
 
     @property
     def has_target_temperature_bit(self) -> bool:
-        """Return True if the device answers a bit for the target temperature.
-
-        Only then can it hold every whole degree in Fahrenheit.
-        """
-        return self._target_temp_bit_prop is not None
-
-    def _half_degree_props(self) -> list[GreeProp]:
-        """Return the half degree columns the device answers.
-
-        These are the bit column (TemRec or StFahFlg), Add0.5 and Add0.1.
-        Answering a column is no proof that the unit uses it: some units
-        answer all three with 0. So all of them are written together, and
-        the unit takes the one it knows.
-        """
-        props = [
-            prop
-            for prop in (
-                GreeProp.TARGET_TEMPERATURE_HALF_C,
-                GreeProp.TARGET_TEMPERATURE_TENTHS_C,
-            )
-            if self._state.supports(prop)
-        ]
-        if self._target_temp_bit_prop is not None:
-            props.insert(0, self._target_temp_bit_prop)
-        return props
+        """Return True if the device answers a bit for the target temperature."""
+        return self._kind_features[TargetTemperature].has_bit
 
     @property
     def supports_half_degrees(self) -> bool:
         """Return True if the unit answers a column for half degrees Celsius."""
-        return self._target_temp_prop is not None and bool(self._half_degree_props())
+        return self._kind_features[TargetTemperature].supports_half_degrees
 
     @property
     def detects_half_degrees(self) -> bool:
-        """Return True if the unit answered a column for half degrees at bind.
-
-        Unlike supports_half_degrees, this ignores the capabilities. The
-        options form uses it: with the option off, Add0.5 and Add0.1 are not
-        polled, and the user must still be able to turn the option on.
-        """
-        return self._target_temp_prop is not None and (
-            self._target_temp_bit_prop is not None
-            or any(
-                self.detects_property(prop)
-                for prop in (
-                    GreeProp.TARGET_TEMPERATURE_HALF_C,
-                    GreeProp.TARGET_TEMPERATURE_TENTHS_C,
-                )
-            )
-        )
+        """Return True if the unit answered a column for half degrees at bind."""
+        return self._kind_features[TargetTemperature].detects_half_degrees
 
     @property
     def half_degrees(self) -> bool:
-        """Return True if half degrees Celsius are used.
-
-        This needs the user option and a unit that answers a half degree
-        column. Fahrenheit is always in whole degrees.
-        """
-        choice = self._half_degrees
-        if choice is None:
-            choice = self.default_half_degrees
-        return choice and self.supports_half_degrees
+        """Return True if half degrees Celsius are used."""
+        return self._kind_features[TargetTemperature].half_degrees
 
     @property
     def default_half_degrees(self) -> bool:
-        """Return the option "Use half-degrees °C" when the user made no choice.
-
-        On for a zone of a zone controller: its only half degree column is
-        StFahFlg, which the zones take, and before the option existed zones
-        always used half degrees. Off for every other unit, because some
-        answer a half degree column and still take only whole degrees.
-        """
-        return self.device_type is DeviceType.ZONE
+        """Return the option "Use half-degrees °C" when the user made no choice."""
+        return self._kind_features[TargetTemperature].default_half_degrees
 
     def set_half_degrees(self, value: bool | None) -> None:
         """Set the user option "Use half-degrees °C". None means no choice."""
-        self._half_degrees = value
+        self._kind_features[TargetTemperature].set_half_degrees(value)
 
     @property
     def target_temperature_step(self) -> float:
         """Return the step of the target temperature, in its unit."""
-        if self.target_temperature_unit is TemperatureUnits.C and self.half_degrees:
-            return 0.5
-        return 1.0
+        return self._kind_features[TargetTemperature].step
 
     @property
     def target_temperature(self) -> float | None:
-        """Return the target temperature in target_temperature_unit.
-
-        In Celsius the value is a half degree when any answered half degree
-        column is set. A column the unit ignores reads 0, so it does no harm.
-        In Fahrenheit the bit picks the value from the table, and the other
-        columns are not used. None until the device is read, or when it has
-        no target temperature.
-        """
-        if self._target_temp_prop is None:
-            return None
-
-        raw = self._state.get(self._target_temp_prop)
-        if raw is None:
-            return None
-
-        raw_c = raw + TARGET_TEMPERATURE_OFFSETS.get(self._target_temp_prop, 0)
-
-        if self.target_temperature_unit == TemperatureUnits.F:
-            bit = 0
-            if self._target_temp_bit_prop is not None:
-                bit = self._state.get(self._target_temp_bit_prop) or 0
-            return gree_get_target_temperature_f(raw_c, bit)
-
-        half = any(self._state.get(prop) for prop in self._half_degree_props())
-        return gree_get_target_temperature_c(raw_c, 1 if half else 0)
+        """Return the target temperature in target_temperature_unit."""
+        return self._kind_features[TargetTemperature].value
 
     def set_target_temperature(self, value: float) -> None:
-        """Set the target temperature in target_temperature_unit.
-
-        Celsius goes to the nearest half degree when half_degrees is on, and
-        to the nearest whole degree when it is off. Fahrenheit goes to whole
-        degrees. Every answered half degree column is sent along, also as 0
-        for a whole degree, so a half degree set with a remote is cleared:
-        the bit as 1, Add0.5 as 1 and Add0.1 as 5 for a half degree in
-        Celsius. In Fahrenheit the bit comes from the table and the Celsius
-        only columns are 0. A zone needs the bit, because it keeps the old
-        bit when only StTem is sent.
-        """
-        if self._target_temp_prop is None:
-            _LOGGER.warning("[%s] The device has no target temperature", self.unique_id)
+        """Set the target temperature in target_temperature_unit."""
+        target = self._kind_features[TargetTemperature]
+        target.set(value)
+        if target.column is None:
             return
-
-        fahrenheit = self.target_temperature_unit == TemperatureUnits.F
-        if fahrenheit:
-            if not value.is_integer():
-                _LOGGER.warning(
-                    "The Gree API does not support floating Fahrenheit values, the applied value will be: %.2f -> %d",
-                    value,
-                    round(value),
-                )
-            raw_c, bit = gree_get_target_temp_props_from_f(round(value))
-        elif self.half_degrees:
-            raw_c, bit = gree_get_target_temp_props_from_c(value)
-        else:
-            # Round a half up, so 22.5 goes to 23, not to 22 as round() does
-            raw_c, bit = gree_get_target_temp_props_from_c(math.floor(value + 0.5))
-
-        offset = TARGET_TEMPERATURE_OFFSETS.get(self._target_temp_prop, 0)
-        props = {self._target_temp_prop: raw_c - offset}
-        for prop in self._half_degree_props():
-            if prop is self._target_temp_bit_prop:
-                props[prop] = bit
-            elif fahrenheit:
-                props[prop] = 0
-            elif prop is GreeProp.TARGET_TEMPERATURE_TENTHS_C:
-                props[prop] = 5 * bit
-            else:
-                props[prop] = bit
-        self._state.update(props)
 
         if self.feature_smart_heat or self.feature_energy_saving:
             _LOGGER.info(
