@@ -55,6 +55,7 @@ from .errors import (
     GreeTurboUnavailable,
 )
 from .features import Beeper, Feature, FeatureSet, Power, features_for
+from .features.fan import Fan
 from .features.mode import Mode
 from .features.sensors import (
     CompressorFrequency,
@@ -1065,14 +1066,7 @@ class GreeDevice:
     @property
     def fan_speed(self) -> FanSpeed:
         """Return the current fan speed."""
-        raw = self._state.get(GreeProp.FAN_SPEED) or FanSpeed.auto.value
-        if (
-            self._device_type in ZONE_CONTROLLER_TYPES
-            and raw == ZONE_CONTROLLER_FAN_TURBO
-        ):
-            # Turbo is reported through `feature_turbo`.
-            return FanSpeed.high
-        return FanSpeed(raw)
+        return self._kind_features[Fan].value
 
     def set_fan_speed(self, speed: FanSpeed) -> None:
         """Set the device fan speed mode.
@@ -1094,7 +1088,7 @@ class GreeDevice:
                 self.unique_id,
             )
 
-        self._state.set(GreeProp.FAN_SPEED, speed)
+        self._kind_features[Fan].set(speed)
 
     @property
     def vertical_swing_mode(self) -> VerticalSwingMode:

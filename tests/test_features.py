@@ -8,10 +8,11 @@ from collections.abc import AsyncIterator
 from typing import ClassVar, Self, override
 
 from aiogree import device as device_module
-from aiogree.api import DeviceType, GreeProp
+from aiogree.api import DeviceType, FanSpeed, GreeProp
 from aiogree.device import GreeDevice
-from aiogree.errors import GreeError, GreeFeatureUnavailable
+from aiogree.errors import GreeError, GreeFeatureUnavailable, GreeUnsupportedState
 from aiogree.features import Feature, FeatureSet
+from aiogree.features.fan import Fan
 from aiogree.transport_udp import GreeUdpTransport
 import pytest
 
@@ -206,3 +207,14 @@ async def test_a_feature_with_a_hold_keeps_its_value_on_a_standalone_unit(
         assert device.state.get(GreeProp.POWER) == 0
     finally:
         await transport.disconnect()
+
+
+def test_a_fan_speed_the_kind_does_not_allow_is_refused() -> None:
+    """A kind can limit the fan speeds. The default allows every speed."""
+    assert Fan().speeds == tuple(FanSpeed)
+
+    fan = Fan(speeds=(FanSpeed.low, FanSpeed.high))
+    fan.attach(GreeDevice(name="Study", mac_addr="a1b2c3d4e5f6"))
+
+    with pytest.raises(GreeUnsupportedState):
+        fan.set(FanSpeed.medium)

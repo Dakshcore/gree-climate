@@ -10,12 +10,14 @@ docs/architecture.md, section Feature components.
 """
 
 from ..api import (
+    ZONE_CONTROLLER_FAN_TURBO,
     ZONE_CONTROLLER_MODES,
     ZONE_CONTROLLER_MODES_TO_RAW,
     DeviceType,
     GreeProp,
 )
 from .base import Feature
+from .fan import Fan
 from .mode import Mode
 from .power import Beeper, Power, ZoneDamper
 from .sensors import (
@@ -80,6 +82,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
             return [
                 Power(),
                 Mode(),
+                Fan(),
                 Beeper(),
                 *_sensors(),
                 TargetTemperature(),
@@ -92,6 +95,8 @@ def features_for(kind: DeviceType) -> list[Feature]:
             return [
                 Power(),
                 _zone_mode(),
+                # Turbo is fan speed 6 here, see Turbo.
+                Fan(turbo_value=ZONE_CONTROLLER_FAN_TURBO),
                 Beeper(),
                 *_sensors(),
                 # The ducted unit answers StTem and StFahFlg, always with 0.
@@ -112,6 +117,8 @@ def features_for(kind: DeviceType) -> list[Feature]:
             return [
                 ZoneDamper(),
                 _zone_mode(),
+                # Turbo is fan speed 6 here, see Turbo.
+                Fan(turbo_value=ZONE_CONTROLLER_FAN_TURBO),
                 Beeper(),
                 *_sensors(),
                 TargetTemperature(default_half_degrees=True),
