@@ -108,7 +108,7 @@ class TargetTemperature(Feature):
             GreeProp.TARGET_TEMPERATURE_TENTHS_C,
         ),
         *,
-        offsets: Mapping[GreeProp, int] = TARGET_TEMPERATURE_OFFSETS,
+        offsets: Mapping[GreeProp, int] | None = None,
         ignored_columns: tuple[GreeProp, ...] = (),
         default_half_degrees: bool = False,
     ) -> None:
@@ -119,7 +119,8 @@ class TargetTemperature(Feature):
             bit_columns: The bit columns, in the order of preference.
             half_columns: Other columns some units use for the half degree.
             offsets: Added to the raw value of a target column to get degrees
-                Celsius. StTem is degrees Celsius minus 16.
+                Celsius. None means TARGET_TEMPERATURE_OFFSETS: StTem is
+                degrees Celsius minus 16.
             ignored_columns: Columns the unit answers but that are no target.
                 The ducted unit of a zone controller answers StTem and
                 StFahFlg, always with 0, the same as a zone set to 16 degrees
@@ -136,7 +137,7 @@ class TargetTemperature(Feature):
         self.target_columns = columns
         self.bit_columns = bit_columns
         self.half_columns = half_columns
-        self.offsets = offsets
+        self.offsets = TARGET_TEMPERATURE_OFFSETS if offsets is None else offsets
         self.ignored_columns = ignored_columns
         self.default_half_degrees = default_half_degrees
         # The columns the unit answers, None until the first bind or when it
