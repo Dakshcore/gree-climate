@@ -59,6 +59,7 @@ from .errors import (
     GreeSmartHeatUnavailable,
     GreeTurboUnavailable,
 )
+from .features import Feature, FeatureSet, features_for
 from .helpers import (
     TempOffsetResolver,
     gree_get_target_humidity_p,
@@ -198,6 +199,13 @@ class GreeDevice:
             userid=user_id,
         )
 
+        # The features of the kind of unit, all of them, and the ones the unit
+        # answered at the last bind. Before the first bind both are the list
+        # of a standalone unit, because the type is AC until then. See
+        # _set_up_features and _filter_features.
+        self._kind_features: FeatureSet = self._new_features(self._device_type)
+        self._features: FeatureSet = self._kind_features
+
     async def bind_with_transport(
         self,
         preferred_local_version: EncryptionVersion | None = None,
@@ -281,8 +289,10 @@ class GreeDevice:
         try:
             await self.fetch_device_info()
             self._detect_device_type()
+            self._set_up_features()
             await self._fetch_bind_status()
             self._remove_unsupported_props()
+            self._filter_features()
         except Exception:
             try:
                 await self._api.unbind()
@@ -293,6 +303,54 @@ class GreeDevice:
                     transport,
                 )
             raise
+
+    def _new_features(self, kind: DeviceType) -> FeatureSet:
+        """Build the features of a kind of unit and attach them to this device."""
+        features = FeatureSet(features_for(kind))
+        for feature in features:
+            feature.attach(self)
+        return features
+
+    def _set_up_features(self) -> None:
+        """Build the feature list of the detected kind, as at every full bind.
+
+        A feature of the new list takes over what the same feature of the old
+        list learned, such as a user option set before the bind.
+        """
+        previous = self._kind_features
+        features = self._new_features(self._device_type)
+        for feature in features:
+            old: Feature | None = previous.get(type(feature))
+            if old is not None and type(old) is type(feature):
+                feature.adopt(old)
+        self._kind_features = features
+        self._features = features
+
+    def _filter_features(self) -> None:
+        """Keep the features whose columns the unit answered at bind.
+
+        This is detection, not support, so a feature the user turned off stays.
+        A write-only feature, the beeper, is never answered and always stays.
+        An empty status reply never gets here: the prune before it raises.
+        """
+        self._features = self._kind_features.keep(
+            lambda feature: feature.write_only or feature.answered()
+        )
+        _LOGGER.debug("[%s] Features: %s", self.unique_id, self._features)
+
+    @property
+    def features(self) -> FeatureSet:
+        """The features of the device.
+
+        After a bind, only the ones whose columns the unit answered. Before
+        the first bind, every feature of a standalone unit.
+        """
+        return self._features
+
+    @property
+    def state(self) -> DeviceState:
+        """The local state of the device, for its features."""
+        return self._state
 
     def _device_pushed_status(self, status: dict[str, str]) -> None:
         _LOGGER.debug("[%s] Got data pushed from the device", self.unique_id)
@@ -307,6 +365,9 @@ class GreeDevice:
             self._compressor_frequency_seen = True
 
         self._learn_humidity_target(status)
+
+        for feature in self._features:
+            feature.on_status(status)
 
     def _detect_device_type(self) -> None:
         """Find out what kind of device this is.
@@ -669,6 +730,9 @@ class GreeDevice:
 
         # Remove all unsupported properties
         self._state.invalidate_missing_properties()
+
+        for feature in self._kind_features:
+            feature.prune()
 
         # A TemSen that cannot be the room must not win over EnvTem only
         # because it is not 0.
