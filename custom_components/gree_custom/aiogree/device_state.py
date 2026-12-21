@@ -146,20 +146,20 @@ class DeviceState:
     # Held values
     #
 
-    def hold(self, values: Mapping[GreeProp, int]) -> None:
+    def hold(self, values: Mapping[GreeProp, int], ttl: float = HELD_VALUE_TTL) -> None:
         """Keep showing values that were just sent, until the device confirms them.
 
         A VRF gateway can answer with its old cached state for a few seconds
         after a command. While a prop is held, `get()` returns the sent value
         instead of the reported one. The hold ends when the device reports the
-        sent value, or after `HELD_VALUE_TTL` seconds, after which the reported
-        value wins again. That way a command the device rejected is not shown
+        sent value, or after `ttl` seconds, after which the reported value wins
+        again. The default is `HELD_VALUE_TTL`. That way a command the device rejected is not shown
         for ever.
 
         Props that are not polled, like the beeper, are never reported, so
         they are not held.
         """
-        expires = self._clock() + HELD_VALUE_TTL
+        expires = self._clock() + ttl
         for prop, value in values.items():
             if prop in self._props_to_poll:
                 self._held[prop] = (value, expires)

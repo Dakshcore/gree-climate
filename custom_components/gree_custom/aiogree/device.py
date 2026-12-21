@@ -611,13 +611,7 @@ class GreeDevice:
                 raise
 
             _LOGGER.debug("[%s:%s] Device status set", self.unique_id, self.transport)
-            # A VRF gateway answers the read below from its cache, with the old
-            # state of the indoor unit. So for a sub-unit, keep showing what was
-            # sent until the gateway reports it. Other units are not held: a
-            # value the unit corrects, for example an unsupported swing mode,
-            # then shows at once.
-            if self.is_sub_unit:
-                self._state.hold(applied)
+            self._hold_sent_values(applied)
             self._state.drop_pending(sent)
             self._failed_values = {}
 
@@ -641,6 +635,30 @@ class GreeDevice:
                 self.transport,
             )
             raise GreeError(f"Error setting device {self._mac_addr} status") from err
+
+    def _hold_sent_values(self, applied: Mapping[GreeProp, int]) -> None:
+        """Keep showing sent values that the read after the command may not show.
+
+        When the connection says a read can be stale (a VRF gateway answers it
+        from its cache), every sent value is held until the unit reports it.
+        Otherwise only the columns of a feature with its own hold after a
+        write are held. No feature has one yet. A value the unit corrects,
+        for example an unsupported swing mode, then shows at once.
+        """
+        if self._api.reads_may_be_stale:
+            self._state.hold(applied)
+            return
+
+        for feature in self._features:
+            if feature.hold_after_write is None:
+                continue
+            values = {
+                column: value
+                for column, value in applied.items()
+                if column in feature.columns
+            }
+            if values:
+                self._state.hold(values, feature.hold_after_write)
 
     async def _send_values(self, sent: dict[GreeProp, int]) -> dict[GreeProp, int]:
         """Send the values in one command.
@@ -675,15 +693,15 @@ class GreeDevice:
         Some units never answer a command with Quiet 2, but answer and take
         Quiet 1 (issue 633). The try costs a second full set of retries, so it
         runs at most once per start: the unit must still answer a status read,
-        or it is offline and not refusing Quiet. A sub-unit is left out,
-        because its read comes from the gateway cache and cannot confirm
-        Quiet 1. So is a unit in Energy Saving or Smart Heat: it ignores Quiet,
+        or it is offline and not refusing Quiet. A unit whose reads may be
+        stale (a sub-unit, read from the gateway cache) is left out, because
+        the read cannot confirm Quiet 1. So is a unit in Energy Saving or Smart Heat: it ignores Quiet,
         so the read cannot confirm Quiet 1 and the one try would be wasted.
         """
         return (
             sent.get(GreeProp.FEAT_QUIET_MODE) == QUIET_ON
             and not self._quiet_fallback_tried
-            and not self.is_sub_unit
+            and not self._api.reads_may_be_stale
             and not (self.feature_energy_saving or self.feature_smart_heat)
             and self.available
         )
@@ -1067,8 +1085,12 @@ class GreeDevice:
 
     @property
     def is_sub_unit(self) -> bool:
-        """Return True if the device is an indoor unit behind a VRF gateway."""
-        return self.mac_address != self.mac_address_controller
+        """Return True if the device is an indoor unit behind a VRF gateway.
+
+        Connection state, for naming and grouping. How a sub-unit is read and
+        held is up to the connection, see DeviceApiClient.reads_may_be_stale.
+        """
+        return self._api.is_sub_unit
 
     @property
     def device_type(self) -> DeviceType:

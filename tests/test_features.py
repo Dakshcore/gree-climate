@@ -169,3 +169,31 @@ async def test_a_new_bind_builds_the_list_again_and_keeps_what_was_learned(
         assert device.features[Answered].told == 7
     finally:
         await transport.disconnect()
+
+
+class HeldPower(Feature):
+    """A feature that asks for a hold after each write, as a slow unit would."""
+
+    def __init__(self) -> None:
+        """Use Pow, held for a minute."""
+        super().__init__([GreeProp.POWER], hold_after_write=60.0)
+
+
+async def test_a_feature_with_a_hold_keeps_its_value_on_a_standalone_unit(
+    unit: FakeGreeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hold hook of a feature works without a gateway. No real feature uses it yet."""
+    monkeypatch.setattr(device_module, "features_for", lambda kind: [HeldPower()])
+    device = GreeDevice(name="Study", mac_addr=unit.mac)
+    transport = await bind(device, unit)
+    try:
+        assert not device.is_sub_unit
+        unit.stale_reads_after_cmd = 100
+        device.state.set(GreeProp.POWER, 0)
+
+        await device.push_device_status()
+
+        assert device.gather_diagnostics()["state_held"] == {GreeProp.POWER.value: 0}
+        assert device.state.get(GreeProp.POWER) == 0
+    finally:
+        await transport.disconnect()
