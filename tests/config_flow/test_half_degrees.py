@@ -11,8 +11,8 @@ from typing import Any, cast
 from pytest_homeassistant.common import MockConfigEntry
 
 import custom_components.gree_custom as gree_component
-from custom_components.gree_custom.aiogree.api import DeviceType
 from custom_components.gree_custom.aiogree.device import GreeDevice
+from custom_components.gree_custom.aiogree.features import FeatureSet, ZoneDamper
 from custom_components.gree_custom.config_flow import _copied_options
 from custom_components.gree_custom.config_schema import CONFIG_SCHEMA
 from custom_components.gree_custom.const import (
@@ -234,7 +234,7 @@ def test_a_converted_4x_device_keeps_half_degrees() -> None:
 
 def test_the_option_carries_over_to_the_next_zone() -> None:
     """One choice on the first zone fills the form of the next one."""
-    zone = cast(GreeDevice, SimpleNamespace(device_type=DeviceType.ZONE))
+    zone = cast(GreeDevice, SimpleNamespace(features=FeatureSet([ZoneDamper()])))
     copied = _copied_options(zone, {CONF_NAME: "Zone 1", CONF_HALF_DEGREES: False})
 
     assert copied == {CONF_HALF_DEGREES: False}

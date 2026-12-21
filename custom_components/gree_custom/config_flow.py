@@ -44,7 +44,6 @@ from homeassistant.helpers.storage import Store
 
 from . import create_yaml_import_issue, delete_yaml_import_issue
 from .aiogree.api import (
-    DeviceType,
     GreeDiscoveredDevice,
     gree_discover_device_local,
     gree_discover_devices_cloud,
@@ -60,6 +59,7 @@ from .aiogree.errors import (
     GreeConnectionError,
     GreeError,
 )
+from .aiogree.features import ZoneDamper
 from .aiogree.transport_mqtt import GreeMqttTransport
 from .aiogree.transport_udp import GreeUdpTransport
 from .config_schema import (
@@ -154,7 +154,7 @@ def _copied_options(
     copied = {key: options[key] for key in _COPIED_OPTIONS if key in options}
     if CONF_FEATURES in copied:
         features = [f for f in copied[CONF_FEATURES] if f not in ZONE_ONLY_FEATURES]
-        if device.device_type is DeviceType.ZONE:
+        if ZoneDamper in device.features:
             features.extend(ZONE_ONLY_FEATURES)
         copied[CONF_FEATURES] = features
     return copied

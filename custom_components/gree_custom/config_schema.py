@@ -44,10 +44,12 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .aiogree.api import DeviceType, GreeDiscoveredDevice, GreeProp
+from .aiogree.api import GreeDiscoveredDevice, GreeProp
 from .aiogree.cipher import EncryptionVersion
 from .aiogree.cloud_api import GreeRegion
 from .aiogree.device import GreeDevice
+from .aiogree.features import ZoneDamper
+from .aiogree.features.temperature import TargetTemperature
 from .aiogree.helpers import gree_extract_macs
 from .const import (
     ATTR_EXTERNAL_HUMIDITY_SENSOR,
@@ -667,7 +669,7 @@ def setup_device_options_schema(  # noqa: C901
     )
 
     # A zone has no climate entity, so the climate options mean nothing there.
-    is_zone = device.device_type is DeviceType.ZONE
+    is_zone = ZoneDamper in device.features
 
     # Detection, not support, for the climate options and the features below:
     # Edit device can reuse the running device, which does not poll what the
@@ -785,14 +787,15 @@ def setup_device_options_schema(  # noqa: C901
 
     # Only for a unit that answers a half degree column: TemRec, StFahFlg,
     # Add0.5 or Add0.1. Answering is no proof of support, so it stays a choice.
-    # On by default for a zone, see GreeDevice.default_half_degrees.
-    if device.detects_half_degrees:
+    # On by default for a zone, see TargetTemperature.default_half_degrees.
+    target = device.features.get(TargetTemperature)
+    if target is not None and target.detects_half_degrees:
         schema.update(
             {
                 probatio.Required(
                     CONF_HALF_DEGREES,
                     default=defaults.get(
-                        CONF_HALF_DEGREES, device.default_half_degrees
+                        CONF_HALF_DEGREES, target.default_half_degrees
                     ),
                 ): cv.boolean
             }
