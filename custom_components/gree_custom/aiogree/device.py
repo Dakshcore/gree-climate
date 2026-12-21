@@ -37,7 +37,6 @@ from .api import (
 from .cloud_api import FirmwareInfoResponse, GreeRegion, gree_get_latest_firmware_info
 from .const import (
     DEFAULT_DEVICE_USERID,
-    ENERGY_SCALE,
     MAX_HUM_COOL_P,
     MAX_HUM_DRY_P,
     MIN_HUM_COOL_P,
@@ -60,8 +59,18 @@ from .errors import (
     GreeTurboUnavailable,
 )
 from .features import Beeper, Feature, FeatureSet, Power, features_for
+from .features.sensors import (
+    CompressorFrequency,
+    CompressorTemperature,
+    EnergyTotal,
+    Fault,
+    Humidity,
+    IndoorCoilTemperature,
+    OutdoorCoilTemperature,
+    OutdoorTemperature,
+    RoomTemperature,
+)
 from .helpers import (
-    TempOffsetResolver,
     gree_get_target_humidity_p,
     gree_get_target_humidity_prop_from_p,
     gree_get_target_temp_props_from_c,
@@ -75,38 +84,6 @@ from .transport_mqtt import GreeMqttTransport
 from .transport_udp import GreeUdpTransport
 
 _LOGGER = logging.getLogger(__name__)
-
-# The outdoor, compressor and coil temperatures. Like the room sensor, they
-# may carry an offset of 40, which is detected from the values seen
-# (TempOffsetResolver). The window is the plausible range in Celsius for each
-# sensor. It is wider than the room window, because the outdoor air, a coil and
-# the compressor go far below or above the room. A wide window leaves many
-# values undecided, for example 48 is 48 or 8 degrees. While undecided, these
-# sensors follow the room sensor: a unit whose room sensor has the offset most
-# likely has it here too. When the room sensor is undecided as well, the offset
-# is assumed. The room sensor itself assumes no offset while undecided, because
-# some units send TemSen without it (issue 246). See docs/protocol.md.
-TELEMETRY_TEMPERATURE_WINDOWS_C: dict[GreeProp, tuple[float, float]] = {
-    GreeProp.SENSOR_COMPRESSOR_TEMPERATURE: (-30.0, 120.0),
-    GreeProp.SENSOR_INDOOR_COIL_TEMPERATURE: (-10.0, 70.0),
-    GreeProp.SENSOR_OUTDOOR_COIL_TEMPERATURE: (-35.0, 70.0),
-}
-
-# The outdoor air. The resolver keeps the lowest and highest value until the
-# next start, so one value outside the window decides for good. The window is
-# wide, so that only a value that cannot be real decides. -40 is the lowest
-# value that the offset can carry (raw 0), so a raw 0 stays undecided. 60
-# covers a sensor in full sun on a hot day. The offset is then only decided by
-# a raw value above 62 (above 22 degrees on a unit with the offset), and "no
-# offset" only by a raw value below -2.
-OUTDOOR_TEMPERATURE_WINDOW_C: tuple[float, float] = (-40.0, 60.0)
-
-# Raw room values that show a TemSen which is not a temperature. Some units
-# answer it with a small constant while EnvTem holds the room. Under 20 would
-# be below -20 degrees on a unit with the 40 offset, and an EnvTem of 40 or
-# more says the unit uses that offset.
-IMPLAUSIBLE_TEMSEN_RAW_BELOW = 20
-OFFSET_ENVTEM_RAW_FROM = 40
 
 
 class GreeDevice:
@@ -135,16 +112,6 @@ class GreeDevice:
 
         self._capabilities: list[GreeProp] = capabilities or list(GreeProp)
 
-        self._temp_processor_indoors: TempOffsetResolver | None = None
-        self._temp_processor_outdoors: TempOffsetResolver | None = None
-        # One resolver per telemetry temperature, because each keeps its own
-        # lowest and highest value.
-        self._temp_processors_telemetry: dict[GreeProp, TempOffsetResolver] = {
-            prop: TempOffsetResolver(
-                indoor_min=low, indoor_max=high, assume_offset=True
-            )
-            for prop, (low, high) in TELEMETRY_TEMPERATURE_WINDOWS_C.items()
-        }
         # The value that turns Quiet on, and whether QUIET_ON_FALLBACK was
         # tried. Kept in memory only, so each start tries again (issue 633).
         # See _quiet_fallback_applies.
@@ -168,17 +135,9 @@ class GreeDevice:
         # The column of each group that the device answers, see
         # _remove_unsupported_props. None until the first bind, or when the
         # device answers none of them.
-        self._indoor_temp_sensor_prop: GreeProp | None = None
-        self._outdoor_temp_sensor_prop: GreeProp | None = None
-        self._humidity_sensor_prop: GreeProp | None = None
         self._target_temp_prop: GreeProp | None = None
         self._target_temp_bit_prop: GreeProp | None = None
         self._temp_unit_prop: GreeProp | None = None
-
-        # True once the compressor frequency was above 0. Some units always
-        # answer 0 (issue 615): the coordinator uses this flag to raise a
-        # repair issue for them.
-        self._compressor_frequency_seen: bool = False
 
         # The user option "Use half-degrees °C". None when the user made no
         # choice: see default_half_degrees.
@@ -355,12 +314,8 @@ class GreeDevice:
         self._process_new_state(status)
 
     def _process_new_state(self, status: dict[str, str]) -> None:
-        """Take a polled or pushed status, and note a frequency above 0."""
+        """Take a polled or pushed status, and let the features look at it."""
         self._state.process_new_state(status)
-        # compressor_frequency is None when the unit does not send the column,
-        # so a unit without it does not log a missing value on every poll.
-        if (self.compressor_frequency or 0) > 0:
-            self._compressor_frequency_seen = True
 
         self._learn_humidity_target(status)
 
@@ -747,50 +702,6 @@ class GreeDevice:
         for feature in self._kind_features:
             feature.prune()
 
-        # A TemSen that cannot be the room must not win over EnvTem only
-        # because it is not 0.
-        temsen = self._state.get(GreeProp.SENSOR_INDOOR_TEMPERATURE_1, 0)
-        envtem = self._state.get(GreeProp.SENSOR_INDOOR_TEMPERATURE_2, 0)
-        if (
-            0 < temsen < IMPLAUSIBLE_TEMSEN_RAW_BELOW
-            and envtem >= OFFSET_ENVTEM_RAW_FROM
-        ):
-            self._state.remove(GreeProp.SENSOR_INDOOR_TEMPERATURE_1)
-
-        # Sensors should also be invalidated if their values are not expected (=0)
-        self._indoor_temp_sensor_prop = self._state.invalidate_missing_property_group(
-            [
-                GreeProp.SENSOR_INDOOR_TEMPERATURE_1,
-                GreeProp.SENSOR_INDOOR_TEMPERATURE_2,
-            ]
-        )
-
-        self._outdoor_temp_sensor_prop = self._state.invalidate_missing_property_group(
-            [
-                GreeProp.SENSOR_OUTSIDE_TEMPERATURE_1,
-                GreeProp.SENSOR_OUTSIDE_TEMPERATURE_2,
-            ]
-        )
-
-        self._humidity_sensor_prop = self._state.invalidate_missing_property_group(
-            [
-                GreeProp.SENSOR_HUMIDITY_1,
-                GreeProp.SENSOR_HUMIDITY_2,
-            ]
-        )
-
-        # Compressor telemetry. A unit without it leaves the columns out or
-        # answers 0, so a temperature is only kept when it is not 0.
-        for prop in TELEMETRY_TEMPERATURE_WINDOWS_C:
-            self._state.invalidate_missing_property_group([prop])
-
-        # The frequency is kept when the unit answers the column, also at 0:
-        # it is 0 while the compressor rests, so a 0 at bind does not prove
-        # that the unit has no frequency. Some units answer 0 at all times
-        # (issue 615). So the user turns the frequency on as a feature, and a
-        # repair issue tells the user when the frequency stays 0.
-
-        self._detect_energy_props()
         self._drop_zone_controller_targets()
 
         # 0 is a valid value in these groups: StTem 0 is 16 degrees Celsius,
@@ -824,30 +735,6 @@ class GreeDevice:
         # answer a command that holds certain columns (issue 633), so a column
         # that no configured feature needs is neither polled nor written.
         self._state.apply_capabilities()
-
-    def _detect_energy_props(self) -> None:
-        """Keep or drop the cumulative energy columns after the bind poll."""
-        # Cumulative energy. ElcEn is kept only when it is not 0: it says that
-        # the unit has an energy meter. With it, ElcAll is kept at 0 too,
-        # because a new unit starts at 0. Without it, an ElcAll of 0 is
-        # dropped: a unit without a meter can answer 0 for the column, like
-        # the compressor telemetry in _remove_unsupported_props.
-        # Some units answer ElcEn=1 in status polls while sending ElcAll only in
-        # unsolicited MQTT status pushes (seen on firmware 2.07, protocol 3.2.M).
-        # So with ElcEn=1 a pushed ElcAll is accepted even when the status
-        # poll of the bind left ElcAll out, but only over a transport that
-        # delivers pushes. Over UDP no ElcAll would ever arrive, so ElcEn is
-        # dropped too and the unit gets no energy sensor.
-        self._state.invalidate_missing_property_group([GreeProp.SENSOR_ENERGY_ENABLED])
-        if not self._state.detects(GreeProp.SENSOR_ENERGY_ENABLED):
-            self._state.invalidate_missing_property_group(
-                [GreeProp.SENSOR_ENERGY_TOTAL]
-            )
-        elif not self._state.detects(GreeProp.SENSOR_ENERGY_TOTAL):
-            if self.transport is not None and self.transport.pushes_status:
-                self._state.accept_pushed(GreeProp.SENSOR_ENERGY_TOTAL)
-            else:
-                self._state.remove(GreeProp.SENSOR_ENERGY_ENABLED)
 
     def _drop_zone_controller_targets(self) -> None:
         """Drop the target temperature columns a zone controller answers with 0."""
@@ -1105,7 +992,7 @@ class GreeDevice:
     @property
     def has_hvac_error(self) -> bool:
         """Return if there is an error with the device."""
-        return self._state.get_bool(GreeProp.SENSOR_FAULT)
+        return self._kind_features[Fault].value
 
     @property
     def beeper(self) -> bool:
@@ -1119,136 +1006,57 @@ class GreeDevice:
     @property
     def indoors_temperature_c(self) -> int | None:
         """Return the current temperature if available."""
-        if self._temp_processor_indoors is None:
-            self._temp_processor_indoors = TempOffsetResolver()
-
-        if self._indoor_temp_sensor_prop is None:
-            return None
-
-        raw_c = self._state.get(self._indoor_temp_sensor_prop)
-        return (
-            int(self._temp_processor_indoors.evaluate(raw_c))
-            if raw_c is not None
-            else None
-        )
+        return self._kind_features[RoomTemperature].value
 
     @property
     def outdoors_temperature_c(self) -> int | None:
         """Return the current outside temperature if available."""
-
-        if self._temp_processor_outdoors is None:
-            low, high = OUTDOOR_TEMPERATURE_WINDOW_C
-            self._temp_processor_outdoors = TempOffsetResolver(
-                indoor_min=low, indoor_max=high, assume_offset=True
-            )
-
-        if self._outdoor_temp_sensor_prop is None:
-            return None
-
-        raw_c = self._state.get(self._outdoor_temp_sensor_prop)
-        return (
-            int(
-                self._temp_processor_outdoors.evaluate(
-                    raw_c, assume_offset=self._room_has_offset()
-                )
-            )
-            if raw_c is not None
-            else None
-        )
-
-    def _room_has_offset(self) -> bool | None:
-        """Return the offset decision of the room sensor, or None if undecided.
-
-        The room temperature is read first, so its resolver has seen the latest
-        value. Each sensor entity reads its own property, so the outdoor or a
-        coil value can be read before the room value in a poll.
-        """
-        _ = self.indoors_temperature_c
-        if self._temp_processor_indoors is None:
-            return None
-        return self._temp_processor_indoors.has_offset
+        return self._kind_features[OutdoorTemperature].value
 
     @property
     def humidity(self) -> int | None:
         """Return the current humidity if available."""
-
-        if self._humidity_sensor_prop is None:
-            return None
-
-        return self._state.get(self._humidity_sensor_prop)
+        return self._kind_features[Humidity].value
 
     @property
     def has_compressor_data(self) -> bool:
         """Return True if the device answers the compressor frequency column."""
-        return self._state.supports(GreeProp.SENSOR_COMPRESSOR_FREQUENCY)
+        return self._kind_features[CompressorFrequency].has_data
 
     @property
     def compressor_frequency_seen(self) -> bool:
         """Return True if the frequency was above 0 since the bind."""
-        return self._compressor_frequency_seen
+        return self._kind_features[CompressorFrequency].seen
 
     @property
     def compressor_frequency(self) -> int | None:
         """Return the compressor frequency in Hz, 0 while it is stopped."""
-        if not self.has_compressor_data:
-            return None
-        return self._state.get(GreeProp.SENSOR_COMPRESSOR_FREQUENCY)
+        return self._kind_features[CompressorFrequency].value
 
     @property
     def compressor_running(self) -> bool | None:
-        """Return True while the compressor runs, None without compressor data.
-
-        A 0 means "stopped" at once, also before the frequency was ever above
-        0 (issue 687). Some units answer 0 even while the compressor runs
-        (issue 615), but the user turns the frequency on as a feature, and the
-        coordinator raises a repair issue when it stays 0.
-        """
-        frequency = self.compressor_frequency
-        if frequency is None:
-            return None
-        return frequency > 0
-
-    def _telemetry_temperature_c(self, prop: GreeProp) -> int | None:
-        """Return a compressor or coil temperature in Celsius if available."""
-        if not self._state.supports(prop):
-            return None
-
-        raw_c = self._state.get(prop)
-        if raw_c is None:
-            return None
-
-        return int(
-            self._temp_processors_telemetry[prop].evaluate(
-                raw_c, assume_offset=self._room_has_offset()
-            )
-        )
+        """Return True while the compressor runs, None without compressor data."""
+        return self._kind_features[CompressorFrequency].running
 
     @property
     def compressor_temperature_c(self) -> int | None:
         """Return the compressor temperature if available."""
-        return self._telemetry_temperature_c(GreeProp.SENSOR_COMPRESSOR_TEMPERATURE)
+        return self._kind_features[CompressorTemperature].value
 
     @property
     def indoor_coil_temperature_c(self) -> int | None:
         """Return the indoor unit coil temperature if available."""
-        return self._telemetry_temperature_c(GreeProp.SENSOR_INDOOR_COIL_TEMPERATURE)
+        return self._kind_features[IndoorCoilTemperature].value
 
     @property
     def outdoor_coil_temperature_c(self) -> int | None:
         """Return the outdoor unit coil temperature if available."""
-        return self._telemetry_temperature_c(GreeProp.SENSOR_OUTDOOR_COIL_TEMPERATURE)
+        return self._kind_features[OutdoorCoilTemperature].value
 
     @property
     def energy_total_kwh(self) -> float | None:
         """Return cumulative energy consumption in kWh if available."""
-        if not self._state.supports(GreeProp.SENSOR_ENERGY_TOTAL):
-            return None
-
-        raw = self._state.get(GreeProp.SENSOR_ENERGY_TOTAL)
-        if raw is None or raw < 0:
-            return None
-
-        return round(raw * ENERGY_SCALE, 1)
+        return self._kind_features[EnergyTotal].value
 
     @property
     def power_mode(self) -> bool:
