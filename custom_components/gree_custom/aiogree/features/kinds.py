@@ -9,8 +9,14 @@ The order of a list is the order in which the rules between features run, see
 docs/architecture.md, section Feature components.
 """
 
-from ..api import DeviceType, GreeProp
+from ..api import (
+    ZONE_CONTROLLER_MODES,
+    ZONE_CONTROLLER_MODES_TO_RAW,
+    DeviceType,
+    GreeProp,
+)
 from .base import Feature
+from .mode import Mode
 from .power import Beeper, Power, ZoneDamper
 from .sensors import (
     CompressorFrequency,
@@ -26,6 +32,13 @@ from .sensors import (
 from .swing import HorizontalSwing, VerticalSwing
 from .switches import AntiDirectBlow, FreshAir, Health, Light, LightSensor, UvLamp, XFan
 from .temperature import TargetTemperature, TemperatureUnit
+
+
+def _zone_mode() -> Mode:
+    """Return the mode of a unit of a zone controller, which numbers its modes in its own way."""
+    return Mode(
+        read_table=ZONE_CONTROLLER_MODES, write_table=ZONE_CONTROLLER_MODES_TO_RAW
+    )
 
 
 def _sensors() -> list[Feature]:
@@ -66,6 +79,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
         case DeviceType.AC_UNIT | DeviceType.VRF_UNIT:
             return [
                 Power(),
+                Mode(),
                 Beeper(),
                 *_sensors(),
                 TargetTemperature(),
@@ -77,6 +91,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
         case DeviceType.ZONE_CONTROLLER:
             return [
                 Power(),
+                _zone_mode(),
                 Beeper(),
                 *_sensors(),
                 # The ducted unit answers StTem and StFahFlg, always with 0.
@@ -96,6 +111,7 @@ def features_for(kind: DeviceType) -> list[Feature]:
         case DeviceType.ZONE:
             return [
                 ZoneDamper(),
+                _zone_mode(),
                 Beeper(),
                 *_sensors(),
                 TargetTemperature(default_half_degrees=True),

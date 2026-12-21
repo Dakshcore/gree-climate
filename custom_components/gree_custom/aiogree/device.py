@@ -13,8 +13,6 @@ from .api import (
     QUIET_ON_FALLBACK,
     ZONE_CONTROLLER_AC_UNIT_SUFFIX,
     ZONE_CONTROLLER_FAN_TURBO,
-    ZONE_CONTROLLER_MODES,
-    ZONE_CONTROLLER_MODES_TO_RAW,
     ZONE_CONTROLLER_NAME_PREFIX,
     ZONE_CONTROLLER_TYPES,
     AuxiliaryHeatMode,
@@ -57,6 +55,7 @@ from .errors import (
     GreeTurboUnavailable,
 )
 from .features import Beeper, Feature, FeatureSet, Power, features_for
+from .features.mode import Mode
 from .features.sensors import (
     CompressorFrequency,
     CompressorTemperature,
@@ -1031,14 +1030,7 @@ class GreeDevice:
     @property
     def operation_mode(self) -> OperationMode:
         """Return the current operation mode."""
-        if self._device_type in ZONE_CONTROLLER_TYPES:
-            return ZONE_CONTROLLER_MODES.get(
-                self._state.get(GreeProp.OP_MODE) or 0, OperationMode.auto
-            )
-
-        return OperationMode(
-            self._state.get(GreeProp.OP_MODE) or OperationMode.auto.value
-        )
+        return self._kind_features[Mode].value
 
     def set_operation_mode(self, mode: OperationMode) -> None:
         """Set the device operation mode."""
@@ -1067,10 +1059,8 @@ class GreeDevice:
                 OperationMode.heat,
             ):
                 self.set_feature_turbo(False)
-            self._state.set(GreeProp.OP_MODE, ZONE_CONTROLLER_MODES_TO_RAW[mode])
-            return
 
-        self._state.set(GreeProp.OP_MODE, mode)
+        self._kind_features[Mode].set(mode)
 
     @property
     def fan_speed(self) -> FanSpeed:

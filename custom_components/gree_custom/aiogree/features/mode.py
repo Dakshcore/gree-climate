@@ -1,0 +1,53 @@
+"""The operation mode: auto, cool, dry, fan, heat."""
+
+from collections.abc import Mapping
+
+from ..api import GreeProp, OperationMode
+from .base import Feature
+
+
+class Mode(Feature):
+    """The operation mode, with a read table and a write table per kind.
+
+    Without tables the raw value is the OperationMode value. The units of a
+    zone controller number their modes in their own way, so their kinds give
+    both tables. A kind whose models read and write other values can give
+    tables that differ.
+    """
+
+    def __init__(
+        self,
+        column: GreeProp = GreeProp.OP_MODE,
+        *,
+        read_table: Mapping[int, OperationMode] | None = None,
+        write_table: Mapping[OperationMode, int] | None = None,
+    ) -> None:
+        """Set up the mode.
+
+        Args:
+            column: The mode column.
+            read_table: Raw value to mode. A raw value that is not in it
+                reads as Auto. None means the raw value is the mode.
+            write_table: Mode to raw value. None means the mode is the raw
+                value.
+
+        """
+        super().__init__([column])
+        self.column = column
+        self.read_table = read_table
+        self.write_table = write_table
+
+    @property
+    def value(self) -> OperationMode:
+        """Return the current operation mode."""
+        raw = self.state.get(self.column)
+        if self.read_table is not None:
+            return self.read_table.get(raw or 0, OperationMode.auto)
+        return OperationMode(raw or OperationMode.auto.value)
+
+    def set(self, mode: OperationMode) -> None:
+        """Write the mode column."""
+        if self.write_table is not None:
+            self.state.set(self.column, self.write_table[mode])
+            return
+        self.state.set(self.column, mode)
