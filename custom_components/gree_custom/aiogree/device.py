@@ -68,6 +68,15 @@ from .features.sensors import (
     OutdoorTemperature,
     RoomTemperature,
 )
+from .features.switches import (
+    AntiDirectBlow,
+    FreshAir,
+    Health,
+    Light,
+    LightSensor,
+    UvLamp,
+    XFan,
+)
 from .features.temperature import TargetTemperature, TemperatureUnit
 from .helpers import (
     gree_get_target_humidity_p,
@@ -1188,47 +1197,47 @@ class GreeDevice:
     @property
     def feature_light_sensor(self) -> bool:
         """Return the light sensor state."""
-        return self._state.get_bool(GreeProp.FEAT_SENSOR_LIGHT)
+        return self._kind_features[LightSensor].value
 
     def set_feature_light_sensor(self, value: bool) -> None:
         """Set the light sensor state."""
-        self._state.set_bool(GreeProp.FEAT_SENSOR_LIGHT, value)
+        self._kind_features[LightSensor].set(value)
 
     @property
     def feature_fresh_air(self) -> bool:
         """Return the fresh air mode state."""
-        return self._state.get_bool(GreeProp.FEAT_FRESH_AIR)
+        return self._kind_features[FreshAir].value
 
     def set_feature_fresh_air(self, value: bool) -> None:
         """Set the fresh air mode state."""
-        self._state.set_bool(GreeProp.FEAT_FRESH_AIR, value)
+        self._kind_features[FreshAir].set(value)
 
     @property
     def feature_x_fan(self) -> bool:
         """Return the x-fan mode state."""
-        return self._state.get_bool(GreeProp.FEAT_XFAN)
+        return self._kind_features[XFan].value
 
     def set_feature_xfan(self, value: bool) -> None:
         """Set the x-fan mode state."""
-        self._state.set_bool(GreeProp.FEAT_XFAN, value)
+        self._kind_features[XFan].set(value)
 
     @property
     def feature_health(self) -> bool:
         """Return the health mode state."""
-        return self._state.get_bool(GreeProp.FEAT_HEALTH)
+        return self._kind_features[Health].value
 
     def set_feature_health(self, value: bool) -> None:
         """Set the health mode state."""
-        self._state.set_bool(GreeProp.FEAT_HEALTH, value)
+        self._kind_features[Health].set(value)
 
     @property
     def feature_uv_lamp(self) -> bool:
         """Return the UV lamp state."""
-        return self._state.get_bool(GreeProp.FEAT_UV_LAMP)
+        return self._kind_features[UvLamp].value
 
     def set_feature_uv_lamp(self, value: bool) -> None:
         """Set the UV lamp state."""
-        self._state.set_bool(GreeProp.FEAT_UV_LAMP, value)
+        self._kind_features[UvLamp].set(value)
 
     @property
     def feature_sleep(self) -> SleepMode:
@@ -1286,11 +1295,11 @@ class GreeDevice:
     @property
     def feature_light(self) -> bool:
         """Return the light state."""
-        return self._state.get_bool(GreeProp.FEAT_LIGHT)
+        return self._kind_features[Light].value
 
     def set_feature_light(self, value: bool) -> None:
         """Set the light state."""
-        self._state.set_bool(GreeProp.FEAT_LIGHT, value)
+        self._kind_features[Light].set(value)
 
     @property
     def feature_quiet(self) -> bool:
@@ -1424,11 +1433,11 @@ class GreeDevice:
     @property
     def feature_anti_direct_blow(self) -> bool:
         """Return the anti direct blow mode state."""
-        return self._state.get_bool(GreeProp.FEAT_ANTI_DIRECT_BLOW)
+        return self._kind_features[AntiDirectBlow].value
 
     def set_feature_anti_direct_blow(self, value: bool) -> None:
         """Set the anti direct blow mode state."""
-        self._state.set_bool(GreeProp.FEAT_ANTI_DIRECT_BLOW, value)
+        self._kind_features[AntiDirectBlow].set(value)
 
     @property
     def feature_auxiliary_heat(self) -> AuxiliaryHeatMode | None:
