@@ -9,8 +9,9 @@ unit, and compares two things with values that were recorded on master
 - the commands one user action sends, in wire order, and what the device
   reads back after it.
 
-The order matters. A push sends the pending values in the order they were
-set, so a change in the order of the cross-feature rules shows up here.
+The order matters. A push sends the mode and the temperature first and power
+and the beeper last, and the other values in the order they were set. So a
+change in the order of the cross-feature rules shows up for those values.
 
 Every device call goes through `act` and `snapshot`, so a change of the
 device API only changes those helpers, not the expected values.
@@ -41,11 +42,12 @@ from aiogree.api import (
     TemperatureUnits,
 )
 from aiogree.device import GreeDevice
-from aiogree.features import Feature, Power
+from aiogree.features import Feature
 from aiogree.features.comfort import EnergySaving, Sleep, SmartHeat
 from aiogree.features.fan import Fan, Quiet, Turbo
 from aiogree.features.humidity import HumidityControl
 from aiogree.features.mode import Mode
+from aiogree.features.power import Power
 from aiogree.features.switches import Light, XFan
 from aiogree.features.temperature import TargetTemperature, TemperatureUnit
 from aiogree.transport_udp import GreeUdpTransport

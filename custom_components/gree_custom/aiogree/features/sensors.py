@@ -5,7 +5,7 @@ answers with a value other than 0. See docs/protocol.md, section Temperature.
 """
 
 from collections.abc import Mapping
-from typing import Any, Self, override
+from typing import Any, ClassVar, override
 
 from ..api import GreeProp
 from ..const import ENERGY_SCALE
@@ -15,19 +15,14 @@ from .base import Feature
 # The outdoor, compressor and coil temperatures. Like the room sensor, they
 # may carry an offset of 40, which is detected from the values seen
 # (TempOffsetResolver). The window is the plausible range in Celsius for each
-# sensor. It is wider than the room window, because the outdoor air, a coil and
+# sensor, set in the class of each. It is wider than the room window, because the outdoor air, a coil and
 # the compressor go far below or above the room. A wide window leaves many
 # values undecided, for example 48 is 48 or 8 degrees. While undecided, these
 # sensors follow the room sensor: a unit whose room sensor has the offset most
 # likely has it here too. When the room sensor is undecided as well, the offset
 # is assumed. The room sensor itself assumes no offset while undecided, because
 # some units send TemSen without it (issue 246). See docs/protocol.md.
-TELEMETRY_TEMPERATURE_WINDOWS_C: dict[GreeProp, tuple[float, float]] = {
-    GreeProp.SENSOR_COMPRESSOR_TEMPERATURE: (-30.0, 120.0),
-    GreeProp.SENSOR_INDOOR_COIL_TEMPERATURE: (-10.0, 70.0),
-    GreeProp.SENSOR_OUTDOOR_COIL_TEMPERATURE: (-35.0, 70.0),
-}
-
+#
 # The outdoor air. The resolver keeps the lowest and highest value until the
 # next start, so one value outside the window decides for good. The window is
 # wide, so that only a value that cannot be real decides. -40 is the lowest
@@ -84,32 +79,27 @@ class RoomTemperature(_GroupSensor):
 
     def __init__(
         self,
-        columns: tuple[GreeProp, ...] = (
-            GreeProp.SENSOR_INDOOR_TEMPERATURE_1,
-            GreeProp.SENSOR_INDOOR_TEMPERATURE_2,
-        ),
+        regulated_column: GreeProp = GreeProp.SENSOR_INDOOR_TEMPERATURE_1,
+        room_column: GreeProp = GreeProp.SENSOR_INDOOR_TEMPERATURE_2,
     ) -> None:
         """Prefer TemSen, which the unit regulates on, then EnvTem."""
-        super().__init__(columns)
+        super().__init__((regulated_column, room_column))
+        self.regulated_column = regulated_column
+        self.room_column = room_column
         self.resolver = TempOffsetResolver()
-
-    @override
-    def adopt(self, previous: Self) -> None:
-        """Keep the offset that the values seen so far decided."""
-        self.resolver = previous.resolver
 
     @override
     def prune(self) -> None:
         """Keep one column. A TemSen that cannot be the room gives way to EnvTem."""
-        temsen = self.state.get(GreeProp.SENSOR_INDOOR_TEMPERATURE_1, 0)
-        envtem = self.state.get(GreeProp.SENSOR_INDOOR_TEMPERATURE_2, 0)
+        temsen = self.state.get(self.regulated_column, 0)
+        envtem = self.state.get(self.room_column, 0)
         if (
             temsen is not None
             and envtem is not None
             and 0 < temsen < IMPLAUSIBLE_TEMSEN_RAW_BELOW
             and envtem >= OFFSET_ENVTEM_RAW_FROM
         ):
-            self.state.remove(GreeProp.SENSOR_INDOOR_TEMPERATURE_1)
+            self.state.remove(self.regulated_column)
         super().prune()
 
     @property
@@ -135,11 +125,6 @@ class OutdoorTemperature(_GroupSensor):
         self.resolver = TempOffsetResolver(
             indoor_min=low, indoor_max=high, assume_offset=True
         )
-
-    @override
-    def adopt(self, previous: Self) -> None:
-        """Keep the lowest and highest value seen."""
-        self.resolver = previous.resolver
 
     @property
     def value(self) -> int | None:
@@ -201,11 +186,6 @@ class CompressorFrequency(Feature):
         # raise a repair issue for a unit that always answers 0 (issue 615).
         self.seen = False
 
-    @override
-    def adopt(self, previous: Self) -> None:
-        """Keep whether the frequency was ever above 0."""
-        self.seen = previous.seen
-
     @property
     def has_data(self) -> bool:
         """Return True if the device answers the column."""
@@ -240,19 +220,17 @@ class CompressorFrequency(Feature):
 class _TelemetryTemperature(Feature):
     """A compressor or coil temperature in Celsius, kept only when it is not 0."""
 
+    # The plausible range of the sensor in Celsius
+    window_c: ClassVar[tuple[float, float]]
+
     def __init__(self, column: GreeProp) -> None:
         """Use this column, with the plausible window of its sensor."""
         super().__init__([column])
         self.column = column
-        low, high = TELEMETRY_TEMPERATURE_WINDOWS_C[column]
+        low, high = self.window_c
         self.resolver = TempOffsetResolver(
             indoor_min=low, indoor_max=high, assume_offset=True
         )
-
-    @override
-    def adopt(self, previous: Self) -> None:
-        """Keep the lowest and highest value seen."""
-        self.resolver = previous.resolver
 
     @override
     def prune(self) -> None:
@@ -273,6 +251,8 @@ class _TelemetryTemperature(Feature):
 class CompressorTemperature(_TelemetryTemperature):
     """The temperature of the compressor."""
 
+    window_c: ClassVar[tuple[float, float]] = (-30.0, 120.0)
+
     def __init__(
         self, column: GreeProp = GreeProp.SENSOR_COMPRESSOR_TEMPERATURE
     ) -> None:
@@ -283,6 +263,8 @@ class CompressorTemperature(_TelemetryTemperature):
 class IndoorCoilTemperature(_TelemetryTemperature):
     """The temperature of the coil of the indoor unit."""
 
+    window_c: ClassVar[tuple[float, float]] = (-10.0, 70.0)
+
     def __init__(
         self, column: GreeProp = GreeProp.SENSOR_INDOOR_COIL_TEMPERATURE
     ) -> None:
@@ -292,6 +274,8 @@ class IndoorCoilTemperature(_TelemetryTemperature):
 
 class OutdoorCoilTemperature(_TelemetryTemperature):
     """The temperature of the coil of the outdoor unit."""
+
+    window_c: ClassVar[tuple[float, float]] = (-35.0, 70.0)
 
     def __init__(
         self, column: GreeProp = GreeProp.SENSOR_OUTDOOR_COIL_TEMPERATURE

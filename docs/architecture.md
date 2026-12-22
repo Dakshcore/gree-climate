@@ -73,16 +73,16 @@ reference counting rather than on the code saying what it means.
 3. `fetch_device_status()`. Asks for all polled `GreeProp` columns. The request is split into batches, see [protocol.md](protocol.md#requests-and-batching). Over MQTT the status is read a second time and both reads are merged, because the cloud can answer the first read with a late copy of an earlier reply. See [protocol.md](protocol.md#cloud).
 4. `_remove_unsupported_props()`. Any prop the device did not return is removed from polling for the life of the object. If the device returned nothing at all, this raises `GreeProtocolError` instead, so setup fails and Home Assistant retries later. Then every feature of the kind runs its `prune()`. Where one value has several columns (the sensors, and the target temperature, its bit and the unit), the feature keeps one column per group, and then reads and writes only that column. See [protocol.md](protocol.md#temperature). The compressor telemetry temperatures are only kept when they are not 0. The compressor frequency is kept when the unit answers it, also at 0, see [protocol.md](protocol.md#compressor-telemetry).
 5. `DeviceState.apply_capabilities()`, at the end of step 4. It records what the device answered as the detected set, then drops from the poll list every prop that is not in the capabilities. See [Detection and capabilities](#detection-and-capabilities).
-6. `_filter_features()`. `device.features` keeps the features whose columns the unit answered, and the write-only beeper.
+6. `_filter_features()`. `device.features` keeps the features whose columns the unit answered. The beeper is only written, so it always counts as answered.
 
-When step 2, 3, 4 or 5 fails, the device unbinds again before the error is raised. The transport holds the device from step 1 on, and a transport only closes its connection when its last device is gone. Without the unbind, a failed setup left an MQTT client connected that nothing used (issue 686). A device that is bound when setup fails later has a coordinator, and Home Assistant shuts that coordinator down, which unbinds the device. Units that bind at the same time (issue 635) do not change this: setup waits for every unit before it raises, so a unit that did bind always has its coordinator.
+When step 2, 3, 4, 5 or 6 fails, the device unbinds again before the error is raised. The transport holds the device from step 1 on, and a transport only closes its connection when its last device is gone. Without the unbind, a failed setup left an MQTT client connected that nothing used (issue 686). A device that is bound when setup fails later has a coordinator, and Home Assistant shuts that coordinator down, which unbinds the device. Units that bind at the same time (issue 635) do not change this: setup waits for every unit before it raises, so a unit that did bind always has its coordinator.
 
 After that the coordinator calls `fetch_device_status()` every `scan_interval` seconds (default 60).
 
 `async_setup_entry` first makes every device and transport of the entry, then binds them. In an entry without an MQTT transport, the devices of different local controllers bind at the same time, so a slow or offline unit does not hold up the binds of the others (issue 635). The sub-units of one controller share one transport and one bind, so they bind one after another. In an entry with an MQTT transport every device binds one after another, because they share one MQTT connection and the token refresh. Either way the platforms are set up after the last bind, so an offline unit still makes the whole setup wait for its own retries. The coordinators keep the order of the entry.
 
 
-Entities are only created for props the device supports. A device with few features gets few entities. That is by design.
+Entities are only created for features the device has, see [Feature components](#feature-components). A device with few features gets few entities. That is by design.
 
 ## VRF controller device
 
@@ -132,7 +132,7 @@ A device polls and writes only the props that its configured features and climat
 - Entry setup passes the list to `GreeDevice`. The config flow does not, so a device bound in the flow keeps every prop.
 - Detection does not use the list. The bind asks for the full poll list and prunes on what the device answered. Only after that does `apply_capabilities()` take the other props out of the poll list.
 - A second bind of the same object keeps the detection of the props outside the list, because it can no longer see them.
-- `GreeDevice.supports_property()` uses the list, and decides on the entities and on what is written. `GreeDevice.detects_property()` does not. Neither changes the feature list: that is built on detection, see [Feature components](#feature-components). The options form uses it for the features field, the climate options and setpoint memory, because Edit device reuses the running device to skip a bind. A feature the user turned off, or an option left empty, is still offered there.
+- `Feature.supported()` uses the list, and decides on the entities and on what is written. `Feature.offered()` does not. The options form uses `offered()` for the features field, the climate options and setpoint memory, because Edit device reuses the running device to skip a bind. A feature the user turned off, or an option left empty, is still offered there.
 - A change of the features or the options reloads the entry, which builds the device again with the new list.
 - The beeper columns are only sent with the beeper feature. The three features Sleep, Smart Heat 8°C and Energy Saving turn each other off, but only the ones the device supports. So no column outside the list is sent. Some units do not answer a command that holds the beeper columns or `StHt` (issue 633).
 
@@ -141,20 +141,34 @@ A device polls and writes only the props that its configured features and climat
 What a unit can do lives in feature components, in `aiogree/features/`. `device.py` keeps only the core.
 
 - A feature (`Feature`) is one thing a unit can do or report: power, the mode, the fan speed, turbo, a sensor. It owns its columns, how it reads and writes them, and its rules. The columns are constructor settings.
-- A kind of unit (a standalone unit, a VRF unit, the ducted unit of a zone controller, a zone) is a list of features with its own settings, built by `features_for()` in `kinds.py`. It is not a subclass of the device. Every kind has every feature; the kinds differ in settings, for example the mode tables and turbo as fan speed 6 on the units of a zone controller, `ZoneDamper` instead of `Power` on a zone, and `drives_zones` on the mode of the ducted unit.
-- The list is built after the type detection of every full bind. Before the first bind the list of a standalone unit is used, because the type is that until then. `adopt()` lets a feature take over what the old list learned or was told: the beeper setting, the half degree option, the Quiet value the unit takes, the humidity targets, the offset resolvers of the sensors.
-- After the bind, `device.features` keeps the features whose columns the unit answered (`answered()`, detection, not support), and the write-only beeper. An empty status never gets that far, because the prune raises.
-- `device.features.get(X)` returns the feature or None. None means the old default: off, Auto, Celsius, no value. Entity filters and rules use it. `device.features[X]` returns the feature or raises `GreeFeatureUnavailable`, a `GreeError`. A lookup by a base class finds a subclass, so `get(Power)` finds the damper of a zone.
-- `supports_property()` stays the guard for what the user configured (issue 633). Every entity filter and every rule that writes another column checks it.
-- A feature can answer for another column (`aliases`): the ducted unit answers a question about `Tur` with `WdSpd`.
-- A feature can ask for its own hold after a write (`hold_after_write`). None does yet. The hold of a sub-unit comes from the connection.
-- The core keeps the Quiet fallback in its push code. It asks `Quiet` for its column, its on value and its fallback value, and tells it with `use_fallback()` when the unit took the fallback.
+- A kind of unit (a standalone unit, a VRF unit, the ducted unit of a zone controller, a zone) is not a subclass of the device. `features_for()` in `kinds.py` gives every kind the same features in the same order, and a kind only names the ones it sets up in its own way. The units of a zone controller have their own mode tables, and turbo as fan speed 6.
+- A fact about a kind that does not depend on what the unit answers is in `Kind`, and `device.kind` returns it: a zone has no climate entity (`has_climate`), and the ducted unit sets the mode of all its zones (`drives_zones`). Do not use a feature to find the kind of a unit: a feature is dropped when the unit does not answer its columns.
+- The bind builds the list again only when it finds another kind than before. Until the first bind a device is a standalone unit. `adopt()` lets a feature take over a user option that was set before that bind: the beeper setting and the half degree option.
+- After the bind, `device.features` keeps the features whose columns the unit answered. An empty status never gets that far, because the prune raises.
+
+There are three questions about a feature, and each has one call:
+
+| Question | Call | Used by |
+|---|---|---|
+| Does the unit have it? | `features.get(X)`, or None. `features[X]` raises `GreeFeatureUnavailable`, a `GreeError` | Reading a value, rules |
+| Does the unit have it, and did the user configure it? | `features.supported(X)`, or None (issue 633) | Creating entities, a rule that writes its own column |
+| Can the user turn it on? | `features.offers(X)` | The options form |
+
+`supported()` needs one of the main columns of a feature, `offers()` needs all of them. `main_columns` leaves out a helper column, such as the target of humidity control.
+
+The code outside `aiogree` asks for a feature and never for a column:
+
+- Every entity description names its `feature`. `supported_descriptions()` creates the entity only when the unit supports that feature, and the entity is unavailable when the feature is gone.
+- `FEATURE_CLASSES` in `const.py` names the feature behind each option of the features field. `ATTR_FEATURES_TO_PROP_MAP` still names the columns, because the poll list is made before the bind, when there are no features yet. A test keeps the two the same.
+- A value with a default for a unit without the feature has one reader, next to its feature: `operation_mode()` (Auto), `temperature_unit()` (Celsius), `target_temperature()` (None) and `is_on()` (off).
+
+The core keeps the Quiet fallback in its push code. It tells `Quiet` with `use_fallback()` when the unit took the fallback value.
 
 ### Rules between features
 
 A user write is `set()` of a feature. It passes itself on with `tell_others()`, which calls `on_user_write(source, value)` on every other feature, in the order of the kind list. A rule writes only the own columns of its feature, through `write()`, which tells nobody. So only a user write is passed on. `FeatureSet.tell_others()` also refuses a second round while one runs.
 
-The order of the commands on the wire comes from the order of the writes, so each `set()` keeps the order the old setters had. `test_kind_pins.py` pins it.
+A push sends the mode and the temperature first, and power and the beeper last. The other values go in the order they were written, so each `set()` keeps the order the old setters had. `test_kind_pins.py` pins it.
 
 | User write | Rules, in order |
 |---|---|

@@ -65,18 +65,18 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
     GreeSensorDescription(
         auto_device_support=True,
         key=GATTR_INDOOR_TEMPERATURE,
+        feature=RoomTemperature,
         translation_key=GATTR_INDOOR_TEMPERATURE,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         suggested_display_precision=0,
-        value_func=lambda device: (
-            None if (f := device.features.get(RoomTemperature)) is None else f.value
-        ),
+        value_func=lambda device: device.features[RoomTemperature].value,
     ),
     GreeSensorDescription(
         auto_device_support=True,
         key=GATTR_OUTDOOR_TEMPERATURE,
+        feature=OutdoorTemperature,
         translation_key=GATTR_OUTDOOR_TEMPERATURE,
         # Disabled for new devices only. An entity that is already in the
         # registry keeps its own enabled or disabled state.
@@ -85,33 +85,29 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         suggested_display_precision=0,
-        value_func=lambda device: (
-            None if (f := device.features.get(OutdoorTemperature)) is None else f.value
-        ),
+        value_func=lambda device: device.features[OutdoorTemperature].value,
     ),
     GreeSensorDescription(
         auto_device_support=True,
         key=GATTR_HUMIDITY,
+        feature=Humidity,
         translation_key=GATTR_HUMIDITY,
         device_class=SensorDeviceClass.HUMIDITY,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         suggested_display_precision=0,
-        value_func=lambda device: (
-            None if (f := device.features.get(Humidity)) is None else f.value
-        ),
+        value_func=lambda device: device.features[Humidity].value,
     ),
     GreeSensorDescription(
         auto_device_support=True,
         key=GATTR_ENERGY,
+        feature=EnergyTotal,
         translation_key=GATTR_ENERGY,
         device_class=SensorDeviceClass.ENERGY,
         state_class=SensorStateClass.TOTAL_INCREASING,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=1,
-        value_func=lambda device: (
-            None if (f := device.features.get(EnergyTotal)) is None else f.value
-        ),
+        value_func=lambda device: device.features[EnergyTotal].value,
     ),
     # Compressor telemetry. Created only when the unit reports it, and
     # disabled by default. Diagnostic, so the area card leaves the coil and
@@ -121,6 +117,7 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
     GreeSensorDescription(
         feature_key_override=GATTR_COMPRESSOR_RUNNING,
         key=GATTR_COMPRESSOR_FREQUENCY,
+        feature=CompressorFrequency,
         translation_key=GATTR_COMPRESSOR_FREQUENCY,
         device_class=SensorDeviceClass.FREQUENCY,
         state_class=SensorStateClass.MEASUREMENT,
@@ -128,13 +125,12 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: (
-            None if (f := device.features.get(CompressorFrequency)) is None else f.value
-        ),
+        value_func=lambda device: device.features[CompressorFrequency].value,
     ),
     GreeSensorDescription(
         auto_device_support=True,
         key=GATTR_COMPRESSOR_TEMPERATURE,
+        feature=CompressorTemperature,
         translation_key=GATTR_COMPRESSOR_TEMPERATURE,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -142,15 +138,12 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: (
-            None
-            if (f := device.features.get(CompressorTemperature)) is None
-            else f.value
-        ),
+        value_func=lambda device: device.features[CompressorTemperature].value,
     ),
     GreeSensorDescription(
         auto_device_support=True,
         key=GATTR_INDOOR_COIL_TEMPERATURE,
+        feature=IndoorCoilTemperature,
         translation_key=GATTR_INDOOR_COIL_TEMPERATURE,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -158,15 +151,12 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: (
-            None
-            if (f := device.features.get(IndoorCoilTemperature)) is None
-            else f.value
-        ),
+        value_func=lambda device: device.features[IndoorCoilTemperature].value,
     ),
     GreeSensorDescription(
         auto_device_support=True,
         key=GATTR_OUTDOOR_COIL_TEMPERATURE,
+        feature=OutdoorCoilTemperature,
         translation_key=GATTR_OUTDOOR_COIL_TEMPERATURE,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
@@ -174,11 +164,7 @@ SENSOR_TYPES: list[GreeSensorDescription] = [
         suggested_display_precision=0,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: (
-            None
-            if (f := device.features.get(OutdoorCoilTemperature)) is None
-            else f.value
-        ),
+        value_func=lambda device: device.features[OutdoorCoilTemperature].value,
     ),
 ]
 

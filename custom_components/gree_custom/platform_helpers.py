@@ -4,10 +4,8 @@ from collections.abc import Mapping, Sequence
 import logging
 from typing import Any, TypeVar
 
-from .aiogree.api import GreeProp, OperationMode, TemperatureUnits
+from .aiogree.api import GreeProp
 from .aiogree.device import GreeDevice
-from .aiogree.features.mode import Mode
-from .aiogree.features.temperature import TemperatureUnit
 from .const import (
     ATTR_FEATURES_TO_PROP_MAP,
     ATTR_SENSORS_TO_PROP_MAP,
@@ -18,7 +16,6 @@ from .const import (
     CONF_HVAC_MODES,
     CONF_SWING_HORIZONTAL_MODES,
     CONF_SWING_MODES,
-    CONF_TO_PROP_FEATURE_MAP,
     DEFAULT_SUPPORTED_FEATURES,
     GATTR_FEAT_AUXILIARY_HEAT,
     GATTR_FEAT_ENERGY_SAVING,
@@ -94,7 +91,7 @@ def supported_descriptions(
 
     Args:
         descriptions: `GreeEntityDescription` list of entity descriptions.
-        device: The device to check for property support,
+        device: The device whose features are checked.
         device_config: Device configuration. If omitted, all ``descriptions`` are used.
 
     """
@@ -109,27 +106,27 @@ def supported_descriptions(
     supported: list[T] = []
 
     for description in descriptions:
-        feature = entity_feature_key(description)
-
-        if not description.device_filter(device):
+        if (
+            description.feature is None
+            or device.features.supported(description.feature) is None
+            or not description.device_filter(device)
+        ):
             continue
 
         if (
             configured_features is not None
             and not description.auto_device_support
-            and feature not in configured_features
+            and entity_feature_key(description) not in configured_features
         ):
             continue
 
-        props: list[GreeProp] = CONF_TO_PROP_FEATURE_MAP.get(feature, [])
-        if props and any(device.supports_property(p) for p in props):
-            supported.append(description)
+        supported.append(description)
 
     return supported
 
 
 def entity_feature_key(entity_description: GreeEntityDescription) -> str:
-    """Return the correct feature key for an entity description."""
+    """Return the feature the user has to configure for an entity."""
     # This is needed because the description dataclasses don't allow methods/properties
     return entity_description.feature_key_override or entity_description.key
 
@@ -207,19 +204,3 @@ def _climate_option_props_left_out(
         left_out.add(GreeProp.SWING_HORIZONTAL)
 
     return left_out
-
-
-def operation_mode(device: GreeDevice) -> OperationMode:
-    """Return the mode of a device, Auto for a device without a mode.
-
-    An entity uses it to decide whether it is available, also on a device
-    that has no mode of its own.
-    """
-    mode = device.features.get(Mode)
-    return OperationMode.auto if mode is None else mode.value
-
-
-def temperature_unit(device: GreeDevice) -> TemperatureUnits:
-    """Return the unit of temperature of a device, Celsius without a unit column."""
-    unit = device.features.get(TemperatureUnit)
-    return TemperatureUnits.C if unit is None else unit.value

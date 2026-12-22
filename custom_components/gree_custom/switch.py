@@ -18,9 +18,10 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from .aiogree.api import HumidityControlMode, OperationMode, SleepMode
 from .aiogree.device import GreeDevice
 from .aiogree.errors import GreeContinuousDryUnavailable
-from .aiogree.features import Beeper, Power, ZoneDamper
 from .aiogree.features.comfort import EnergySaving, Sleep, SmartHeat
 from .aiogree.features.humidity import HumidityControl
+from .aiogree.features.mode import operation_mode
+from .aiogree.features.power import Beeper, Power
 from .aiogree.features.switches import (
     AntiDirectBlow,
     FreshAir,
@@ -49,7 +50,7 @@ from .const import (
 )
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
-from .platform_helpers import operation_mode, supported_descriptions
+from .platform_helpers import supported_descriptions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -84,12 +85,14 @@ class GreeSwitchDescription(
 SWITCH_TYPES: list[GreeSwitchDescription] = [
     GreeSwitchDescription(
         key=GATTR_FEAT_FRESH_AIR,
+        feature=FreshAir,
         translation_key=GATTR_FEAT_FRESH_AIR,
         value_func=lambda device, _: device.features[FreshAir].value,
         set_func=lambda device, _, value: device.features[FreshAir].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_XFAN,
+        feature=XFan,
         translation_key=GATTR_FEAT_XFAN,
         additional_available_func=lambda device: (
             operation_mode(device) in [OperationMode.cool, OperationMode.dry]
@@ -100,6 +103,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     GreeSwitchDescription(
         feature_key_override=GATTR_FEAT_XFAN,
         key=ATTR_AUTO_XFAN,
+        feature=XFan,
         translation_key=ATTR_AUTO_XFAN,
         value_func=lambda _, coordinator: coordinator.feature_auto_xfan,
         set_func=lambda _, coordinator, value: coordinator.set_feature_auto_xfan(value),
@@ -108,6 +112,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_SLEEP_MODE,
+        feature=Sleep,
         translation_key=GATTR_FEAT_SLEEP_MODE,
         additional_available_func=(
             lambda device: (
@@ -123,6 +128,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_SMART_HEAT_8C,
+        feature=SmartHeat,
         translation_key=GATTR_FEAT_SMART_HEAT_8C,
         additional_available_func=(
             lambda device: operation_mode(device) is OperationMode.heat
@@ -132,24 +138,28 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_HEALTH,
+        feature=Health,
         translation_key=GATTR_FEAT_HEALTH,
         value_func=lambda device, _: device.features[Health].value,
         set_func=lambda device, _, value: device.features[Health].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_UV_LAMP,
+        feature=UvLamp,
         translation_key=GATTR_FEAT_UV_LAMP,
         value_func=lambda device, _: device.features[UvLamp].value,
         set_func=lambda device, _, value: device.features[UvLamp].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_ANTI_DIRECT_BLOW,
+        feature=AntiDirectBlow,
         translation_key=GATTR_ANTI_DIRECT_BLOW,
         value_func=lambda device, _: device.features[AntiDirectBlow].value,
         set_func=lambda device, _, value: device.features[AntiDirectBlow].set(value),
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_ENERGY_SAVING,
+        feature=EnergySaving,
         translation_key=GATTR_FEAT_ENERGY_SAVING,
         additional_available_func=(
             lambda device: operation_mode(device) is OperationMode.cool
@@ -159,6 +169,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_LIGHT,
+        feature=Light,
         translation_key=GATTR_FEAT_LIGHT,
         value_func=lambda device, _: device.features[Light].value,
         set_func=lambda device, _, value: device.features[Light].set(value),
@@ -166,6 +177,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     ),
     GreeSwitchDescription(
         key=GATTR_FEAT_SENSOR_LIGHT,
+        feature=LightSensor,
         translation_key=GATTR_FEAT_SENSOR_LIGHT,
         additional_available_func=lambda device: (
             (light := device.features.get(Light)) is not None and light.value
@@ -177,6 +189,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     GreeSwitchDescription(
         feature_key_override=GATTR_FEAT_LIGHT,
         key=ATTR_AUTO_LIGHT,
+        feature=Light,
         translation_key=ATTR_AUTO_LIGHT,
         value_func=(lambda _, coordinator: coordinator.feature_auto_light),
         set_func=(
@@ -187,6 +200,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     ),
     GreeSwitchDescription(
         key=GATTR_BEEPER,
+        feature=Beeper,
         translation_key=GATTR_BEEPER,
         value_func=lambda device, _: device.features[Beeper].value,
         set_func=lambda device, _, value: device.features[Beeper].set(value),
@@ -197,9 +211,10 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         # Opening and closing is what a zone does, so the switch has the name
         # of the zone.
         key=GATTR_ZONE,
+        feature=Power,
         translation_key=GATTR_ZONE,
         name=None,
-        device_filter=lambda device: ZoneDamper in device.features,
+        device_filter=lambda device: not device.kind.has_climate,
         value_func=lambda device, _: device.features[Power].value,
         set_func=lambda device, _, value: device.features[Power].set(value),
     ),

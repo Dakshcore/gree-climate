@@ -27,9 +27,9 @@ from .aiogree.const import (
     MIN_TEMP_F,
 )
 from .aiogree.device import GreeDevice
-from .aiogree.features import ZoneDamper
 from .aiogree.features.humidity import HumidityControl
-from .aiogree.features.temperature import TargetTemperature
+from .aiogree.features.mode import operation_mode
+from .aiogree.features.temperature import TargetTemperature, temperature_unit
 from .const import (
     GATTR_FEAT_HUMIDITY,
     GATTR_FEAT_HUMIDITY_TARGET,
@@ -38,7 +38,7 @@ from .const import (
 )
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
-from .platform_helpers import operation_mode, supported_descriptions, temperature_unit
+from .platform_helpers import supported_descriptions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,6 +63,7 @@ NUMBER_TYPES: list[GreeNumberDescription] = [
     GreeNumberDescription(
         feature_key_override=GATTR_FEAT_HUMIDITY,
         key=GATTR_FEAT_HUMIDITY_TARGET,
+        feature=HumidityControl,
         translation_key=GATTR_FEAT_HUMIDITY_TARGET,
         device_class=NumberDeviceClass.HUMIDITY,
         mode=NumberMode.AUTO,
@@ -90,9 +91,10 @@ NUMBER_TYPES: list[GreeNumberDescription] = [
     ),
     GreeNumberDescription(
         key=GATTR_ZONE_TARGET_TEMPERATURE,
+        feature=TargetTemperature,
         translation_key=GATTR_ZONE_TARGET_TEMPERATURE,
         auto_device_support=True,
-        device_filter=lambda device: ZoneDamper in device.features,
+        device_filter=lambda device: not device.kind.has_climate,
         device_class=NumberDeviceClass.TEMPERATURE,
         mode=NumberMode.BOX,
         min_func=lambda device: (

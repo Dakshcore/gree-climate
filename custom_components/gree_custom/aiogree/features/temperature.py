@@ -5,10 +5,9 @@ Fahrenheit degrees apart and holds the half degree in Celsius. Some units use
 other half degree columns. See docs/protocol.md, section Temperature.
 """
 
-from collections.abc import Mapping
 import logging
 import math
-from typing import Self, override
+from typing import TYPE_CHECKING, Self, override
 
 from ..api import TARGET_TEMPERATURE_OFFSETS, GreeProp, TemperatureUnits
 from ..helpers import (
@@ -18,9 +17,18 @@ from ..helpers import (
     gree_get_target_temperature_f,
 )
 from .base import Feature
-from .fan import _ignored_by_energy_saving_or_smart_heat
+
+if TYPE_CHECKING:
+    from ..device import GreeDevice
 
 _LOGGER = logging.getLogger(__name__)
+
+# Other columns some units use for the half degree in Celsius, with the value
+# that means a half degree: Add0.5 counts halves, Add0.1 counts tenths.
+HALF_DEGREE_VALUES: dict[GreeProp, int] = {
+    GreeProp.TARGET_TEMPERATURE_HALF_C: 1,
+    GreeProp.TARGET_TEMPERATURE_TENTHS_C: 5,
+}
 
 
 class TemperatureUnit(Feature):
@@ -81,6 +89,7 @@ class TemperatureUnit(Feature):
 
     def set(self, units: TemperatureUnits) -> None:
         """Set the unit of temperature."""
+        self.tell_others(units)
         if self.column is None or not self.changeable:
             _LOGGER.warning(
                 "[%s] The device cannot change its temperature unit",
@@ -103,12 +112,7 @@ class TargetTemperature(Feature):
             GreeProp.TARGET_TEMPERATURE_BIT_1,
             GreeProp.TARGET_TEMPERATURE_BIT_2,
         ),
-        half_columns: tuple[GreeProp, ...] = (
-            GreeProp.TARGET_TEMPERATURE_HALF_C,
-            GreeProp.TARGET_TEMPERATURE_TENTHS_C,
-        ),
         *,
-        offsets: Mapping[GreeProp, int] | None = None,
         ignored_columns: tuple[GreeProp, ...] = (),
         default_half_degrees: bool = False,
     ) -> None:
@@ -117,10 +121,6 @@ class TargetTemperature(Feature):
         Args:
             columns: The target columns, in the order of preference.
             bit_columns: The bit columns, in the order of preference.
-            half_columns: Other columns some units use for the half degree.
-            offsets: Added to the raw value of a target column to get degrees
-                Celsius. None means TARGET_TEMPERATURE_OFFSETS: StTem is
-                degrees Celsius minus 16.
             ignored_columns: Columns the unit answers but that are no target.
                 The ducted unit of a zone controller answers StTem and
                 StFahFlg, always with 0, the same as a zone set to 16 degrees
@@ -133,11 +133,9 @@ class TargetTemperature(Feature):
                 and still take only whole degrees.
 
         """
-        super().__init__((*columns, *bit_columns, *half_columns))
+        super().__init__((*columns, *bit_columns, *HALF_DEGREE_VALUES))
         self.target_columns = columns
         self.bit_columns = bit_columns
-        self.half_columns = half_columns
-        self.offsets = TARGET_TEMPERATURE_OFFSETS if offsets is None else offsets
         self.ignored_columns = ignored_columns
         self.default_half_degrees = default_half_degrees
         # The columns the unit answers, None until the first bind or when it
@@ -147,6 +145,17 @@ class TargetTemperature(Feature):
         # The user option "Use half-degrees °C". None when the user made no
         # choice: see default_half_degrees.
         self._half_degrees: bool | None = None
+
+    @property
+    @override
+    def main_columns(self) -> tuple[GreeProp, ...]:
+        """The target columns. A bit alone is no target temperature."""
+        return self.target_columns
+
+    @override
+    def offered(self) -> bool:
+        """One target column is enough: a unit answers SetTem or StTem."""
+        return any(self.state.detects(column) for column in self.target_columns)
 
     @override
     def adopt(self, previous: Self) -> None:
@@ -172,10 +181,6 @@ class TargetTemperature(Feature):
             list(self.bit_columns), missing_value=-1
         )
 
-    def _unit(self) -> TemperatureUnits:
-        unit = self.device.features.get(TemperatureUnit)
-        return TemperatureUnits.C if unit is None else unit.value
-
     @property
     def has_bit(self) -> bool:
         """Return True if the device answers a bit for the target temperature.
@@ -192,7 +197,7 @@ class TargetTemperature(Feature):
         answer all three with 0. So all of them are written together, and
         the unit takes the one it knows.
         """
-        props = [prop for prop in self.half_columns if self.state.supports(prop)]
+        props = [prop for prop in HALF_DEGREE_VALUES if self.state.supports(prop)]
         if self.bit_column is not None:
             props.insert(0, self.bit_column)
         return props
@@ -212,7 +217,7 @@ class TargetTemperature(Feature):
         """
         return self.column is not None and (
             self.bit_column is not None
-            or any(self.device.detects_property(prop) for prop in self.half_columns)
+            or any(self.state.detects(prop) for prop in HALF_DEGREE_VALUES)
         )
 
     @property
@@ -234,7 +239,7 @@ class TargetTemperature(Feature):
     @property
     def step(self) -> float:
         """Return the step of the target temperature, in its unit."""
-        if self._unit() is TemperatureUnits.C and self.half_degrees:
+        if temperature_unit(self.device) is TemperatureUnits.C and self.half_degrees:
             return 0.5
         return 1.0
 
@@ -255,9 +260,9 @@ class TargetTemperature(Feature):
         if raw is None:
             return None
 
-        raw_c = raw + self.offsets.get(self.column, 0)
+        raw_c = raw + TARGET_TEMPERATURE_OFFSETS.get(self.column, 0)
 
-        if self._unit() == TemperatureUnits.F:
+        if temperature_unit(self.device) == TemperatureUnits.F:
             bit = 0
             if self.bit_column is not None:
                 bit = self.state.get(self.bit_column) or 0
@@ -284,7 +289,7 @@ class TargetTemperature(Feature):
             )
             return
 
-        fahrenheit = self._unit() == TemperatureUnits.F
+        fahrenheit = temperature_unit(self.device) == TemperatureUnits.F
         if fahrenheit:
             if not value.is_integer():
                 _LOGGER.warning(
@@ -299,22 +304,30 @@ class TargetTemperature(Feature):
             # Round a half up, so 22.5 goes to 23, not to 22 as round() does
             raw_c, bit = gree_get_target_temp_props_from_c(math.floor(value + 0.5))
 
-        offset = self.offsets.get(self.column, 0)
+        offset = TARGET_TEMPERATURE_OFFSETS.get(self.column, 0)
         props = {self.column: raw_c - offset}
         for prop in self._half_degree_props():
             if prop is self.bit_column:
                 props[prop] = bit
-            elif fahrenheit:
-                props[prop] = 0
-            elif prop is GreeProp.TARGET_TEMPERATURE_TENTHS_C:
-                props[prop] = 5 * bit
             else:
-                props[prop] = bit
+                props[prop] = 0 if fahrenheit else HALF_DEGREE_VALUES[prop] * bit
         self.state.update(props)
         self.tell_others(value)
 
-        if _ignored_by_energy_saving_or_smart_heat(self):
+        if self.device.features.fan_and_target_ignored:
             _LOGGER.info(
                 "[%s] Temperature set, but being ignored while smart heat or energy saving modes are enabled",
                 self.device.unique_id,
             )
+
+
+def temperature_unit(device: GreeDevice) -> TemperatureUnits:
+    """Return the unit of temperature of a device, Celsius without a unit column."""
+    unit = device.features.get(TemperatureUnit)
+    return TemperatureUnits.C if unit is None else unit.value
+
+
+def target_temperature(device: GreeDevice) -> float | None:
+    """Return the target temperature of a device in its unit, None without one."""
+    target = device.features.get(TargetTemperature)
+    return None if target is None else target.value

@@ -1,9 +1,13 @@
 """The operation mode: auto, cool, dry, fan, heat."""
 
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from ..api import GreeProp, OperationMode
 from .base import Feature
+
+if TYPE_CHECKING:
+    from ..device import GreeDevice
 
 
 class Mode(Feature):
@@ -21,7 +25,6 @@ class Mode(Feature):
         *,
         read_table: Mapping[int, OperationMode] | None = None,
         write_table: Mapping[OperationMode, int] | None = None,
-        drives_zones: bool = False,
     ) -> None:
         """Set up the mode.
 
@@ -31,16 +34,12 @@ class Mode(Feature):
                 reads as Auto. None means the raw value is the mode.
             write_table: Mode to raw value. None means the mode is the raw
                 value.
-            drives_zones: True for the ducted unit of a zone controller: its
-                mode is the mode of all its zones. The setpoint memory of this
-                unit sets the targets of its zones at a mode change.
 
         """
         super().__init__([column])
         self.column = column
         self.read_table = read_table
         self.write_table = write_table
-        self.drives_zones = drives_zones
 
     @property
     def value(self) -> OperationMode:
@@ -68,7 +67,7 @@ class Mode(Feature):
         self.state.set(self.column, mode)
 
 
-def current_mode(feature: Feature) -> OperationMode:
-    """Return the operation mode of the device of a feature, Auto without a mode."""
-    mode = feature.device.features.get(Mode)
+def operation_mode(device: GreeDevice) -> OperationMode:
+    """Return the operation mode of a device, Auto for a device without a mode."""
+    mode = device.features.get(Mode)
     return OperationMode.auto if mode is None else mode.value

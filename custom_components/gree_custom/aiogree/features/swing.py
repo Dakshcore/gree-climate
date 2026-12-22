@@ -21,6 +21,7 @@ class VerticalSwing(Feature):
 
     def set(self, swing_mode: VerticalSwingMode) -> None:
         """Set the vertical swing mode."""
+        self.tell_others(swing_mode)
         self.state.set(self.column, swing_mode)
 
 
@@ -41,4 +42,5 @@ class HorizontalSwing(Feature):
 
     def set(self, swing_mode: HorizontalSwingMode) -> None:
         """Set the horizontal swing mode."""
+        self.tell_others(swing_mode)
         self.state.set(self.column, swing_mode)

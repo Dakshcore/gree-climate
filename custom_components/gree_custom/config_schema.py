@@ -44,17 +44,18 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .aiogree.api import GreeDiscoveredDevice, GreeProp
+from .aiogree.api import GreeDiscoveredDevice
 from .aiogree.cipher import EncryptionVersion
 from .aiogree.cloud_api import GreeRegion
 from .aiogree.device import GreeDevice
-from .aiogree.features import ZoneDamper
+from .aiogree.features.fan import Fan, Quiet, Turbo
+from .aiogree.features.mode import Mode
+from .aiogree.features.swing import HorizontalSwing, VerticalSwing
 from .aiogree.features.temperature import TargetTemperature
 from .aiogree.helpers import gree_extract_macs
 from .const import (
     ATTR_EXTERNAL_HUMIDITY_SENSOR,
     ATTR_EXTERNAL_TEMPERATURE_SENSOR,
-    ATTR_FEATURES_TO_PROP_MAP,
     CONF_CLOUD,
     CONF_DEVICE_CONNECTION,
     CONF_DEVICE_CONNECTION_CLOUD,
@@ -97,6 +98,7 @@ from .const import (
     DEFAULT_SWING_MODES,
     DOMAIN,
     ENCRYPTION_VERSION_AUTO,
+    FEATURE_CLASSES,
     GATTR_FEAT_QUIET_MODE,
     GATTR_FEAT_TURBO,
     MIN_SCAN_INTERVAL,
@@ -117,7 +119,7 @@ VALID_ENCRYPTION_VERSIONS = [
 ]
 VALID_HVAC_MODES = [str(mode) for mode in DEFAULT_HVAC_MODES]
 VALID_FAN_MODES = [*DEFAULT_FAN_MODES, GATTR_FEAT_TURBO, GATTR_FEAT_QUIET_MODE]
-VALID_FEATURES = list(ATTR_FEATURES_TO_PROP_MAP)
+VALID_FEATURES = list(FEATURE_CLASSES)
 
 MIN_TARGET_TEMP_STEP = 0.5
 MAX_TARGET_TEMP_STEP = 5
@@ -669,12 +671,13 @@ def setup_device_options_schema(  # noqa: C901
     )
 
     # A zone has no climate entity, so the climate options mean nothing there.
-    is_zone = ZoneDamper in device.features
+    has_climate = device.kind.has_climate
+    features = device.features
 
     # Detection, not support, for the climate options and the features below:
     # Edit device can reuse the running device, which does not poll what the
     # user left out.
-    if device.detects_property(GreeProp.OP_MODE) and not is_zone:
+    if has_climate and features.offers(Mode):
         schema.update(
             {
                 probatio.Optional(
@@ -691,13 +694,13 @@ def setup_device_options_schema(  # noqa: C901
         )
 
     fan_mapping = {
-        GreeProp.FAN_SPEED: DEFAULT_FAN_MODES,
-        GreeProp.FEAT_TURBO_MODE: [GATTR_FEAT_TURBO],
-        GreeProp.FEAT_QUIET_MODE: [GATTR_FEAT_QUIET_MODE],
+        Fan: DEFAULT_FAN_MODES,
+        Turbo: [GATTR_FEAT_TURBO],
+        Quiet: [GATTR_FEAT_QUIET_MODE],
     }
     valid_fan_modes: list[str] = []
-    for prop, modes in fan_mapping.items():
-        if device.detects_property(prop) and not is_zone:
+    for feature_class, modes in fan_mapping.items():
+        if has_climate and features.offers(feature_class):
             valid_fan_modes.extend(modes)
 
     if valid_fan_modes:
@@ -716,7 +719,7 @@ def setup_device_options_schema(  # noqa: C901
             }
         )
 
-    if device.detects_property(GreeProp.SWING_VERTICAL):
+    if features.offers(VerticalSwing):
         schema.update(
             {
                 probatio.Optional(
@@ -732,7 +735,7 @@ def setup_device_options_schema(  # noqa: C901
             }
         )
 
-    if device.detects_property(GreeProp.SWING_HORIZONTAL):
+    if features.offers(HorizontalSwing):
         schema.update(
             {
                 probatio.Optional(
@@ -751,12 +754,12 @@ def setup_device_options_schema(  # noqa: C901
         )
 
     valid_features = []
-    for feat, props in ATTR_FEATURES_TO_PROP_MAP.items():
-        if feat in ZONE_ONLY_FEATURES and not is_zone:
+    for feat, feature_class in FEATURE_CLASSES.items():
+        if feat in ZONE_ONLY_FEATURES and has_climate:
             continue
         # Detection, not support: Edit device can reuse the running device,
         # which does not poll the features the user turned off.
-        if all(device.detects_property(p) for p in props):
+        if features.offers(feature_class):
             valid_features.append(feat)
 
     if valid_features:
@@ -788,7 +791,7 @@ def setup_device_options_schema(  # noqa: C901
     # Only for a unit that answers a half degree column: TemRec, StFahFlg,
     # Add0.5 or Add0.1. Answering is no proof of support, so it stays a choice.
     # On by default for a zone, see TargetTemperature.default_half_degrees.
-    target = device.features.get(TargetTemperature)
+    target = features.get(TargetTemperature)
     if target is not None and target.detects_half_degrees:
         schema.update(
             {

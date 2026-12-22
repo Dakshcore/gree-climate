@@ -23,10 +23,10 @@ from .aiogree.errors import (
     GreeHumidityControlUnavailable,
     GreeSmartDryUnavailable,
 )
-from .aiogree.features import ZoneDamper
 from .aiogree.features.comfort import AuxiliaryHeat
 from .aiogree.features.humidity import HumidityControl
-from .aiogree.features.temperature import TemperatureUnit
+from .aiogree.features.mode import operation_mode
+from .aiogree.features.temperature import TemperatureUnit, temperature_unit
 from .const import (
     DOMAIN,
     GATTR_FEAT_AUXILIARY_HEAT,
@@ -35,7 +35,7 @@ from .const import (
 )
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
-from .platform_helpers import operation_mode, supported_descriptions, temperature_unit
+from .platform_helpers import supported_descriptions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,14 +93,13 @@ SELECT_TYPES: list[GreeSelectDescription] = [
     GreeSelectDescription(
         auto_device_support=True,
         key=GATTR_TEMP_UNITS,
+        feature=TemperatureUnit,
         translation_key=GATTR_TEMP_UNITS,
         # Every sub-unit of a zone controller answers TemUnit, but they share
         # one unit, set on the ducted unit. So the zones get no select.
         # A unit without a bit column is Celsius only.
         device_filter=lambda device: (
-            ZoneDamper not in device.features
-            and (unit := device.features.get(TemperatureUnit)) is not None
-            and unit.changeable
+            device.kind.has_climate and device.features[TemperatureUnit].changeable
         ),
         entity_category=EntityCategory.CONFIG,
         options=[f"º{member.name}" for member in TemperatureUnits],
@@ -112,6 +111,7 @@ SELECT_TYPES: list[GreeSelectDescription] = [
     ),
     GreeSelectDescription(
         key=GATTR_FEAT_HUMIDITY,
+        feature=HumidityControl,
         translation_key=GATTR_FEAT_HUMIDITY,
         options=[member.name for member in HumidityControlMode],
         options_func=_humidity_control_options,
@@ -124,6 +124,7 @@ SELECT_TYPES: list[GreeSelectDescription] = [
     ),
     GreeSelectDescription(
         key=GATTR_FEAT_AUXILIARY_HEAT,
+        feature=AuxiliaryHeat,
         translation_key=GATTR_FEAT_AUXILIARY_HEAT,
         options=[member.name for member in AuxiliaryHeatMode],
         value_func=lambda device: (

@@ -15,7 +15,7 @@ from ..errors import (
 )
 from .base import Feature
 from .fan import Fan
-from .mode import Mode, current_mode
+from .mode import Mode, operation_mode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ class Sleep(Feature):
 
     def check(self, mode: SleepMode) -> None:
         """Refuse sleep outside Cool and Heat. Turning it off is always allowed."""
-        if mode is not SleepMode.disabled and current_mode(self) not in (
+        if mode is not SleepMode.disabled and operation_mode(self.device) not in (
             OperationMode.cool,
             OperationMode.heat,
         ):
@@ -79,7 +79,7 @@ class Sleep(Feature):
         if (
             isinstance(source, SmartHeat | EnergySaving)
             and value
-            and self.supports(self.on_column)
+            and self.state.supports(self.on_column)
         ):
             self.write(SleepMode.disabled)
 
@@ -106,9 +106,15 @@ class SmartHeat(Feature):
         """Return True if smart heat is on."""
         return self.state.get_bool(self.column)
 
+    @property
+    @override
+    def overrides_fan_and_target(self) -> bool:
+        """The unit ignores both while smart heat is on."""
+        return self.value
+
     def check(self, value: bool) -> None:
         """Refuse smart heat outside Heat. Turning it off is always allowed."""
-        if value and current_mode(self) is not OperationMode.heat:
+        if value and operation_mode(self.device) is not OperationMode.heat:
             raise GreeSmartHeatUnavailable(
                 "Smart Heat mode is only available under Heat mode"
             )
@@ -135,7 +141,7 @@ class SmartHeat(Feature):
         elif (
             isinstance(source, Sleep | EnergySaving)
             and _turns_on(source, value)
-            and self.supports(self.column)
+            and self.supported()
         ):
             self.write(False)
 
@@ -157,9 +163,15 @@ class EnergySaving(Feature):
         """Return True if energy saving is on."""
         return self.state.get_bool(self.column)
 
+    @property
+    @override
+    def overrides_fan_and_target(self) -> bool:
+        """The unit ignores both while energy saving is on."""
+        return self.value
+
     def check(self, value: bool) -> None:
         """Refuse energy saving outside Cool. Turning it off is always allowed."""
-        if value and current_mode(self) is not OperationMode.cool:
+        if value and operation_mode(self.device) is not OperationMode.cool:
             raise GreeEnergySavingUnavailable(
                 "Energy saving is only available under Cool mode."
             )
@@ -186,7 +198,7 @@ class EnergySaving(Feature):
         elif (
             isinstance(source, Sleep | SmartHeat)
             and _turns_on(source, value)
-            and self.supports(self.column)
+            and self.supported()
         ):
             self.write(False)
 
@@ -220,4 +232,5 @@ class AuxiliaryHeat(Feature):
 
     def set(self, mode: AuxiliaryHeatMode) -> None:
         """Set the mode."""
+        self.tell_others(mode)
         self.state.set(self.column, mode.value)

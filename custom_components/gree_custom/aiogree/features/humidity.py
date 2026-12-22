@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 import logging
-from typing import Any, Self, override
+from typing import Any, override
 
 from ..api import GreeProp, HumidityControlMode, OperationMode
 from ..const import MAX_HUM_COOL_P, MAX_HUM_DRY_P, MIN_HUM_COOL_P, MIN_HUM_DRY_P
@@ -14,7 +14,7 @@ from ..errors import (
 )
 from ..helpers import gree_get_target_humidity_p, gree_get_target_humidity_prop_from_p
 from .base import Feature
-from .mode import Mode, current_mode
+from .mode import Mode, operation_mode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,10 +40,11 @@ class HumidityControl(Feature):
         # The last raw Dwet seen in target_dry, per operation mode.
         self._targets: dict[OperationMode, int] = {}
 
+    @property
     @override
-    def adopt(self, previous: Self) -> None:
-        """Keep the targets of Cool and Dry."""
-        self._targets = previous._targets
+    def main_columns(self) -> tuple[GreeProp, ...]:
+        """The mode column. A target alone is no humidity control."""
+        return (self.mode_column,)
 
     @override
     def prune(self) -> None:
@@ -73,18 +74,18 @@ class HumidityControl(Feature):
 
         Smart dry is only available in Cool, continuous dry only in Dry.
         """
-        operation_mode = current_mode(self)
-        if mode != HumidityControlMode.disabled and operation_mode not in (
-            OperationMode.cool,
-            OperationMode.dry,
-        ):
+        if mode is HumidityControlMode.disabled:
+            return
+
+        unit_mode = operation_mode(self.device)
+        if unit_mode not in (OperationMode.cool, OperationMode.dry):
             raise GreeHumidityControlUnavailable(
                 "Humidity Control is only available in Cool and Dry modes"
             )
 
         if (
             mode == HumidityControlMode.smart_dry
-            and operation_mode is not OperationMode.cool
+            and unit_mode is not OperationMode.cool
         ):
             raise GreeSmartDryUnavailable(
                 "Smart Dry is only available in Cool operation mode"
@@ -92,7 +93,7 @@ class HumidityControl(Feature):
 
         if (
             mode is HumidityControlMode.continuous_dry
-            and operation_mode is not OperationMode.dry
+            and unit_mode is not OperationMode.dry
         ):
             raise GreeContinuousDryUnavailable(
                 "Continuous Dry is only available in Dry operation mode"
@@ -153,8 +154,8 @@ class HumidityControl(Feature):
                 "Humidity Control with a target humidity is only available in Normal Dry mode"
             )
 
-        operation_mode = current_mode(self)
-        if operation_mode == OperationMode.cool:
+        unit_mode = operation_mode(self.device)
+        if unit_mode == OperationMode.cool:
             target = gree_get_target_humidity_prop_from_p(
                 humidity_target_percentage, MIN_HUM_COOL_P, MAX_HUM_COOL_P
             )
@@ -164,11 +165,11 @@ class HumidityControl(Feature):
             )
 
         self.state.set(self.target_column, target)
-        self._remember_target(operation_mode, target)
+        self._remember_target(unit_mode, target)
 
     def _target_range(self) -> tuple[int, int]:
         """Return the lowest and highest target percentage of the current mode."""
-        if current_mode(self) == OperationMode.cool:
+        if operation_mode(self.device) == OperationMode.cool:
             return MIN_HUM_COOL_P, MAX_HUM_COOL_P
         return MIN_HUM_DRY_P, MAX_HUM_DRY_P
 
@@ -196,7 +197,7 @@ class HumidityControl(Feature):
             return
 
         try:
-            mode = current_mode(self)
+            mode = operation_mode(self.device)
         except ValueError:
             # An unknown mode must not make the poll fail.
             return
@@ -210,6 +211,6 @@ class HumidityControl(Feature):
         mode, or the lowest value of the mode when there is none.
         """
         low, high = self._target_range()
-        raw_value = self._targets.get(current_mode(self))
+        raw_value = self._targets.get(operation_mode(self.device))
         percentage = low if raw_value is None else gree_get_target_humidity_p(raw_value)
         return gree_get_target_humidity_prop_from_p(percentage, low, high)

@@ -8,7 +8,7 @@ kinds.py. See docs/architecture.md, section Feature components.
 """
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar, overload, override
+from typing import TYPE_CHECKING, Any, Self, TypeVar, override
 
 from ..api import GreeProp
 from ..errors import GreeFeatureUnavailable
@@ -25,28 +25,9 @@ class Feature:
     other columns for the same feature.
     """
 
-    # True for a feature that is only written, never read: the beeper. A unit
-    # never reports it, so the filter after the bind always keeps it.
-    write_only: ClassVar[bool] = False
-
-    def __init__(
-        self,
-        columns: Sequence[GreeProp] = (),
-        *,
-        hold_after_write: float | None = None,
-    ) -> None:
-        """Set up the feature.
-
-        Args:
-            columns: The columns the feature reads and writes.
-            hold_after_write: Seconds to keep showing a value this feature
-                wrote, until the unit reports it. None, the default, means no
-                hold. No feature uses it yet. The hold of every value sent to
-                a sub-unit comes from the connection, not from here.
-
-        """
+    def __init__(self, columns: Sequence[GreeProp] = ()) -> None:
+        """Set up the feature with the columns it reads and writes."""
         self._columns: tuple[GreeProp, ...] = tuple(columns)
-        self.hold_after_write = hold_after_write
         self._device: GreeDevice | None = None
 
     @override
@@ -60,13 +41,13 @@ class Feature:
         return self._columns
 
     @property
-    def aliases(self) -> Mapping[GreeProp, GreeProp]:
-        """Columns that this feature answers for with another column.
+    def main_columns(self) -> tuple[GreeProp, ...]:
+        """The columns that tell whether the unit has this feature.
 
-        A zone controller has turbo as a fan speed: asked about Tur, the device
-        looks at WdSpd. Empty for most features.
+        Every column by default. A feature with a helper column, such as the
+        target of humidity control, leaves that one out.
         """
-        return {}
+        return self._columns
 
     def attach(self, device: GreeDevice) -> None:
         """Connect the feature to the device whose state it reads and writes."""
@@ -87,9 +68,9 @@ class Feature:
     def adopt(self, previous: Self) -> None:
         """Take over what the same feature of the list before this one learned.
 
-        The list is built again at every full bind. What a feature learned or
-        was told outside the bind, such as a user option or the Quiet value
-        the unit takes, must survive that. The default keeps nothing.
+        The list is built again when a bind finds another kind of unit. A user
+        option that was set before the bind must survive that. The default
+        keeps nothing.
         """
 
     def prune(self) -> None:
@@ -104,9 +85,32 @@ class Feature:
         """Return True if the unit answered a column of this feature at bind.
 
         This is detection, not support: the capabilities do not count. The
-        filter after the bind keeps a feature only when this is True.
+        filter after the bind keeps a feature only when this is True. A column
+        that is only written, such as the beeper, always counts as answered.
         """
         return any(self.state.detects(column) for column in self._columns)
+
+    def offered(self) -> bool:
+        """Return True if the options form offers this feature to the user.
+
+        This is detection too, so a feature the user turned off is still
+        offered. It is stricter than answered(): the unit must answer every
+        main column.
+        """
+        return all(self.state.detects(column) for column in self.main_columns)
+
+    def supported(self) -> bool:
+        """Return True if the unit has this feature and the user configured it.
+
+        Only then are its columns polled and written (issue 633). The entities
+        and the rules that write a column of another feature ask this.
+        """
+        return any(self.state.supports(column) for column in self.main_columns)
+
+    @property
+    def overrides_fan_and_target(self) -> bool:
+        """Return True while this feature makes the unit ignore the fan and the target."""
+        return False
 
     def on_status(self, status: Mapping[str, Any]) -> None:
         """Look at a status that was polled or pushed. The default does nothing."""
@@ -125,10 +129,6 @@ class Feature:
         """Pass a user write of this feature on to the other features."""
         self.device.features.tell_others(self, value)
 
-    def supports(self, column: GreeProp) -> bool:
-        """Return True if the device reads and writes this column (issue 633)."""
-        return self.device.supports_property(column)
-
 
 F = TypeVar("F", bound=Feature)
 
@@ -136,9 +136,10 @@ F = TypeVar("F", bound=Feature)
 class FeatureSet:
     """The features of one device, looked up by their class.
 
-    `get(X)` returns the feature or None. `[X]` returns it or raises
-    GreeFeatureUnavailable. A lookup by a base class also finds a subclass, so
-    `get(Power)` finds the damper of a zone.
+    `get(X)` returns the feature, or None when the unit does not have it.
+    `[X]` returns it or raises GreeFeatureUnavailable. `supported(X)` also
+    needs the user to have configured it. A lookup by a base class also finds
+    a subclass.
     """
 
     def __init__(self, features: Sequence[Feature] = ()) -> None:
@@ -150,10 +151,6 @@ class FeatureSet:
     def __iter__(self) -> Iterator[Feature]:
         """Go over the features in their order."""
         return iter(self._features)
-
-    def __len__(self) -> int:
-        """Return how many features there are."""
-        return len(self._features)
 
     def __contains__(self, kind: object) -> bool:
         """Return True if a feature of this class is in the set."""
@@ -167,16 +164,28 @@ class FeatureSet:
     def _find(self, kind: type) -> Feature | None:
         return next((f for f in self._features if isinstance(f, kind)), None)
 
-    @overload
-    def get(self, kind: type[F]) -> F | None: ...
-
-    @overload
-    def get(self, kind: type[F], default: F) -> F: ...
-
-    def get(self, kind: type[F], default: F | None = None) -> F | None:
-        """Return the feature of this class, or the default when there is none."""
+    def get(self, kind: type[F]) -> F | None:
+        """Return the feature of this class, or None when the unit has none."""
         found = self._find(kind)
-        return found if isinstance(found, kind) else default
+        return found if isinstance(found, kind) else None
+
+    def supported(self, kind: type[F]) -> F | None:
+        """Return the feature when the unit has it and the user configured it."""
+        found = self.get(kind)
+        return found if found is not None and found.supported() else None
+
+    def offers(self, kind: type[Feature]) -> bool:
+        """Return True if the options form offers this feature, see Feature.offered."""
+        found = self.get(kind)
+        return found is not None and found.offered()
+
+    @property
+    def fan_and_target_ignored(self) -> bool:
+        """Return True while energy saving or smart heat is on.
+
+        The unit then ignores the fan speed, turbo, quiet and the target.
+        """
+        return any(feature.overrides_fan_and_target for feature in self._features)
 
     def __getitem__(self, kind: type[F]) -> F:
         """Return the feature of this class, or raise GreeFeatureUnavailable."""

@@ -9,6 +9,8 @@ from aiomqtt import MqttError
 from packaging.version import Version
 
 from .api import (
+    QUIET_ON,
+    QUIET_ON_FALLBACK,
     ZONE_CONTROLLER_AC_UNIT_SUFFIX,
     ZONE_CONTROLLER_NAME_PREFIX,
     DeviceType,
@@ -23,9 +25,9 @@ from .const import DEFAULT_DEVICE_USERID
 from .device_api_client import DeviceApiClient
 from .device_state import DeviceState
 from .errors import GreeBindingError, GreeConnectionError, GreeError, GreeProtocolError
-from .features import Beeper, Feature, FeatureSet, features_for
-from .features.comfort import EnergySaving, SmartHeat
+from .features import KINDS, FeatureSet, Kind, features_for
 from .features.fan import Quiet
+from .features.power import Beeper
 from .helpers import redact_str
 from .transport import GreeBaseTransport
 from .transport_mqtt import GreeMqttTransport
@@ -91,6 +93,7 @@ class GreeDevice:
         # answered at the last bind. Before the first bind both are the list
         # of a standalone unit, because the type is AC until then. See
         # _set_up_features and _filter_features.
+        self._features_kind: DeviceType = self._device_type
         self._kind_features: FeatureSet = self._new_features(self._device_type)
         self._features: FeatureSet = self._kind_features
 
@@ -200,17 +203,22 @@ class GreeDevice:
         return features
 
     def _set_up_features(self) -> None:
-        """Build the feature list of the detected kind, as at every full bind.
+        """Build the feature list again when the bind found another kind.
 
-        A feature of the new list takes over what the same feature of the old
-        list learned, such as a user option set before the bind.
+        A bind that finds the same kind keeps the list, with everything the
+        features learned. A feature of a new list takes over the user options
+        that were set before the bind.
         """
+        if self._features_kind is self._device_type:
+            return
+
         previous = self._kind_features
         features = self._new_features(self._device_type)
         for feature in features:
-            old: Feature | None = previous.get(type(feature))
-            if old is not None and type(old) is type(feature):
+            old = previous.get(type(feature))
+            if old is not None:
                 feature.adopt(old)
+        self._features_kind = self._device_type
         self._kind_features = features
         self._features = features
 
@@ -218,12 +226,10 @@ class GreeDevice:
         """Keep the features whose columns the unit answered at bind.
 
         This is detection, not support, so a feature the user turned off stays.
-        A write-only feature, the beeper, is never answered and always stays.
+        The beeper is only written, so it always counts as answered and stays.
         An empty status reply never gets here: the prune before it raises.
         """
-        self._features = self._kind_features.keep(
-            lambda feature: feature.write_only or feature.answered()
-        )
+        self._features = self._kind_features.keep(lambda feature: feature.answered())
         _LOGGER.debug("[%s] Features: %s", self.unique_id, self._features)
 
     @property
@@ -234,6 +240,11 @@ class GreeDevice:
         the first bind, every feature of a standalone unit.
         """
         return self._features
+
+    @property
+    def kind(self) -> Kind:
+        """The facts about the kind of unit. Those of a standalone unit until the first bind."""
+        return KINDS[self._device_type]
 
     @property
     def state(self) -> DeviceState:
@@ -518,26 +529,13 @@ class GreeDevice:
     def _hold_sent_values(self, applied: Mapping[GreeProp, int]) -> None:
         """Keep showing sent values that the read after the command may not show.
 
-        When the connection says a read can be stale (a VRF gateway answers it
-        from its cache), every sent value is held until the unit reports it.
-        Otherwise only the columns of a feature with its own hold after a
-        write are held. No feature has one yet. A value the unit corrects,
-        for example an unsupported swing mode, then shows at once.
+        Only when the connection says a read can be stale: a VRF gateway answers
+        it from its cache. Every sent value is then held until the unit reports
+        it. On any other unit a value the unit corrects, for example an
+        unsupported swing mode, shows at once.
         """
         if self._api.reads_may_be_stale:
             self._state.hold(applied)
-            return
-
-        for feature in self._features:
-            if feature.hold_after_write is None:
-                continue
-            values = {
-                column: value
-                for column, value in applied.items()
-                if column in feature.columns
-            }
-            if values:
-                self._state.hold(values, feature.hold_after_write)
 
     async def _send_values(self, sent: dict[GreeProp, int]) -> dict[GreeProp, int]:
         """Send the values in one command.
@@ -556,13 +554,13 @@ class GreeDevice:
             return sent
 
         self._quiet_fallback_tried = True
-        retry = {**sent, quiet.column: quiet.fallback_value}
+        retry = {**sent, quiet.column: QUIET_ON_FALLBACK}
         _LOGGER.info(
             "[%s:%s] No answer to a command with Quiet %d. Sending it again with Quiet %d",
             self.unique_id,
             self.transport,
-            quiet.on_value,
-            quiet.fallback_value,
+            QUIET_ON,
+            QUIET_ON_FALLBACK,
         )
         await self._api.set_props({k.value: v for k, v in retry.items()})
         return retry
@@ -582,20 +580,11 @@ class GreeDevice:
         the one try would be wasted.
         """
         return (
-            sent.get(quiet.column) == quiet.on_value
+            sent.get(quiet.column) == QUIET_ON
             and not self._quiet_fallback_tried
             and not self._api.reads_may_be_stale
-            and not self._energy_saving_or_smart_heat()
+            and not self._features.fan_and_target_ignored
             and self.available
-        )
-
-    def _energy_saving_or_smart_heat(self) -> bool:
-        """Return True while energy saving or smart heat is on."""
-        energy_saving = self._features.get(EnergySaving)
-        smart_heat = self._features.get(SmartHeat)
-        return bool(
-            (energy_saving is not None and energy_saving.value)
-            or (smart_heat is not None and smart_heat.value)
         )
 
     def _learn_quiet_value(self, applied: Mapping[GreeProp, int]) -> None:
@@ -609,17 +598,17 @@ class GreeDevice:
             _LOGGER.warning(
                 "[%s] The unit does not answer a command with Quiet %d, but takes Quiet %d. Using %d to turn Quiet on until the integration starts again",
                 self.unique_id,
-                quiet.on_value,
-                quiet.fallback_value,
-                quiet.fallback_value,
+                QUIET_ON,
+                QUIET_ON_FALLBACK,
+                QUIET_ON_FALLBACK,
             )
             return
 
         _LOGGER.info(
             "[%s] The unit answered Quiet %d, but reports Quiet off. Keeping Quiet %d",
             self.unique_id,
-            quiet.fallback_value,
-            quiet.on_value,
+            QUIET_ON_FALLBACK,
+            QUIET_ON,
         )
 
     def requeue_failed_values(self) -> None:
@@ -710,30 +699,6 @@ class GreeDevice:
         Caution: Don't set random property status.
         """
         return await self._api.set_props(values)
-
-    def supports_property(self, property: GreeProp) -> bool:
-        """Return True if the device endpoint supports the property."""
-        # A feature can answer for a column with another one: on a zone
-        # controller turbo is a fan speed, not a column of its own.
-        # We consider a property as unsupported if it is not present in the raw state list
-        # This assumes that the full state is fetched at least once before this method is called
-        return self._state.supports(self._alias(property))
-
-    def detects_property(self, property: GreeProp) -> bool:
-        """Return True if the device answered the property at bind.
-
-        Unlike supports_property(), this ignores the capabilities. The options
-        form uses it, so a feature the user turned off is still offered.
-        """
-        return self._state.detects(self._alias(property))
-
-    def _alias(self, prop: GreeProp) -> GreeProp:
-        """Return the column a feature of the kind answers for this one with."""
-        for feature in self._kind_features:
-            column = feature.aliases.get(prop)
-            if column is not None:
-                return column
-        return prop
 
     async def check_fw_updates(self) -> tuple[bool, FirmwareInfoResponse | None]:
         """Check for device updates. Returns the latest firmware info if possible."""

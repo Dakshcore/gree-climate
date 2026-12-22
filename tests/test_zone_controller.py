@@ -22,9 +22,9 @@ from aiogree.api import (
 )
 from aiogree.device import GreeDevice
 from aiogree.errors import GreeTurboUnavailable
-from aiogree.features import Power
 from aiogree.features.fan import Fan, Turbo
 from aiogree.features.mode import Mode
+from aiogree.features.power import Beeper, Power
 from aiogree.features.temperature import TargetTemperature, TemperatureUnit
 from aiogree.transport_udp import GreeUdpTransport
 import pytest
@@ -206,7 +206,7 @@ async def test_turbo_is_a_fan_speed(
     """There is no turbo column. Turbo is fan speed 6."""
     controller.units[controller.ac_unit]["Mod"] = 1
     await ac_unit.fetch_device_status()
-    assert ac_unit.supports_property(GreeProp.FEAT_TURBO_MODE)
+    assert ac_unit.features.supported(Turbo) is not None
 
     ac_unit.features[Turbo].set(True)
     await ac_unit.push_device_status()
@@ -254,7 +254,7 @@ async def test_a_zone_is_recognised_and_polls_its_target_temperature(
 ) -> None:
     """A zone asks for StTem and reads it as degrees Celsius minus 16."""
     assert zone.device_type is DeviceType.ZONE
-    assert zone.supports_property(GreeProp.TARGET_TEMPERATURE_2)
+    assert zone.state.supports(GreeProp.TARGET_TEMPERATURE_2)
     assert zone.features[TargetTemperature].value == 18
 
     controller.units[controller.zone_macs[0]]["StTem"] = 5
@@ -270,8 +270,8 @@ async def test_a_zone_at_16_degrees_keeps_its_target_temperature(
     controller.units[controller.zone_macs[0]]["StTem"] = 0
     zone, transport = await bind_unit(controller, "01")
     try:
-        assert zone.supports_property(GreeProp.TARGET_TEMPERATURE_2)
-        assert zone.supports_property(GreeProp.TARGET_TEMPERATURE_BIT_2)
+        assert zone.state.supports(GreeProp.TARGET_TEMPERATURE_2)
+        assert zone.state.supports(GreeProp.TARGET_TEMPERATURE_BIT_2)
         assert zone.features[TargetTemperature].value == 16
     finally:
         await transport.disconnect()
@@ -350,12 +350,34 @@ async def test_a_zone_uses_half_degrees_until_the_user_says_no(
     assert zone.features[TargetTemperature].step == 1
 
 
+async def test_an_option_set_before_the_bind_survives_the_new_kind(
+    controller: FakeZoneController,
+) -> None:
+    """A device is a standalone unit until the bind finds that it is a zone."""
+    transport = GreeUdpTransport(
+        controller.host, controller.port, max_retries=1, timeout=0.3
+    )
+    device = GreeDevice(name="Zone 1", mac_addr=controller.zone_macs[0])
+    device.features[TargetTemperature].set_half_degrees(False)
+    device.features[Beeper].set(True)
+    try:
+        await device.bind_with_transport(
+            local_controller_mac=controller.mac, local_transport=transport
+        )
+
+        assert not device.kind.has_climate
+        assert device.features[TargetTemperature].default_half_degrees
+        assert device.features[TargetTemperature].step == 1
+        assert device.features[Beeper].value is True
+    finally:
+        await transport.disconnect()
+
+
 async def test_the_ac_unit_of_a_zone_controller_has_no_half_degree_default(
     ac_unit: GreeDevice,
 ) -> None:
     """Only zones default to half degrees, and the ducted unit offers none."""
-    target = ac_unit.features.get(TargetTemperature)
-    assert target is None or not (target.default_half_degrees or target.half_degrees)
+    assert ac_unit.features.get(TargetTemperature) is None
 
 
 #
@@ -425,8 +447,8 @@ async def test_the_unit_is_set_on_the_ducted_unit_and_the_zones_follow(
     controller: FakeZoneController, ac_unit: GreeDevice, zone: GreeDevice
 ) -> None:
     """TemUnit, not TemUn, written to the ducted unit. The zones read it at the next poll."""
-    assert ac_unit.supports_property(GreeProp.TARGET_TEMPERATURE_UNIT_2)
-    assert not ac_unit.supports_property(GreeProp.TARGET_TEMPERATURE_UNIT_1)
+    assert ac_unit.state.supports(GreeProp.TARGET_TEMPERATURE_UNIT_2)
+    assert not ac_unit.state.supports(GreeProp.TARGET_TEMPERATURE_UNIT_1)
 
     ac_unit.features[TemperatureUnit].set(TemperatureUnits.F)
     await ac_unit.push_device_status()
@@ -524,8 +546,8 @@ async def test_each_temperature_group_keeps_the_column_the_device_answers(
         await transport.disconnect()
         fake.close()
 
-    assert all(device.supports_property(prop) for prop in kept)
-    assert not any(device.supports_property(prop) for prop in dropped)
+    assert all(device.state.supports(prop) for prop in kept)
+    assert not any(device.state.supports(prop) for prop in dropped)
     assert device.features[TargetTemperature].value == target
 
 

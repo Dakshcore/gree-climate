@@ -59,7 +59,6 @@ from .aiogree.errors import (
     GreeConnectionError,
     GreeError,
 )
-from .aiogree.features import ZoneDamper
 from .aiogree.transport_mqtt import GreeMqttTransport
 from .aiogree.transport_udp import GreeUdpTransport
 from .config_schema import (
@@ -154,7 +153,7 @@ def _copied_options(
     copied = {key: options[key] for key in _COPIED_OPTIONS if key in options}
     if CONF_FEATURES in copied:
         features = [f for f in copied[CONF_FEATURES] if f not in ZONE_ONLY_FEATURES]
-        if ZoneDamper in device.features:
+        if not device.kind.has_climate:
             features.extend(ZONE_ONLY_FEATURES)
         copied[CONF_FEATURES] = features
     return copied

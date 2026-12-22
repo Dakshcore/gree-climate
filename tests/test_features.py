@@ -1,18 +1,29 @@
-"""Tests for the feature components: the lookup, the filter after bind, adopt."""
+"""Tests for the feature components: the lookup, the filter after bind, the kinds."""
 
 # pylint: disable=redefined-outer-name
 # A test takes a fixture as an argument with the same name. That is the
 # pytest pattern, not shadowing.
 
 from collections.abc import AsyncIterator
-from typing import ClassVar, Self, override
+from typing import Any, Self, override
 
 from aiogree import device as device_module
-from aiogree.api import DeviceType, FanSpeed, GreeProp
+from aiogree.api import (
+    DeviceType,
+    GreeProp,
+    HumidityControlMode,
+    OperationMode,
+    TemperatureUnits,
+)
 from aiogree.device import GreeDevice
-from aiogree.errors import GreeError, GreeFeatureUnavailable, GreeUnsupportedState
-from aiogree.features import Feature, FeatureSet
-from aiogree.features.fan import Fan
+from aiogree.errors import GreeError, GreeFeatureUnavailable
+from aiogree.features import KINDS, Feature, FeatureSet, features_for
+from aiogree.features.comfort import EnergySaving, SmartHeat
+from aiogree.features.humidity import HumidityControl
+from aiogree.features.mode import operation_mode
+from aiogree.features.power import is_on
+from aiogree.features.switches import Health, Light, LightSensor, XFan
+from aiogree.features.temperature import temperature_unit
 from aiogree.transport_udp import GreeUdpTransport
 import pytest
 
@@ -43,8 +54,6 @@ class NotAnswered(Feature):
 
 class WriteOnly(Feature):
     """A feature that is only written, like the beeper."""
-
-    write_only: ClassVar[bool] = True
 
     def __init__(self) -> None:
         """Use the beeper column."""
@@ -123,7 +132,7 @@ async def bind(device: GreeDevice, unit: FakeGreeDevice) -> GreeUdpTransport:
 
 @pytest.mark.usefixtures("test_kind")
 async def test_the_filter_keeps_what_the_unit_answered(unit: FakeGreeDevice) -> None:
-    """After the bind, a feature stays when its column was answered, or it is write-only."""
+    """After the bind, a feature stays when its column was answered, or it is only written."""
     device = GreeDevice(name="Study", mac_addr=unit.mac)
     assert {Answered, NotAnswered, WriteOnly} <= {type(f) for f in device.features}
 
@@ -148,16 +157,16 @@ async def test_the_filter_uses_detection_not_the_capabilities(
     transport = await bind(device, unit)
     try:
         assert Answered in device.features
-        assert not device.supports_property(GreeProp.FEAT_TURBO_MODE)
+        assert not device.state.supports(GreeProp.FEAT_TURBO_MODE)
     finally:
         await transport.disconnect()
 
 
 @pytest.mark.usefixtures("test_kind")
-async def test_a_new_bind_builds_the_list_again_and_keeps_what_was_learned(
+async def test_a_new_bind_of_the_same_kind_keeps_the_features(
     unit: FakeGreeDevice,
 ) -> None:
-    """The list is built at every full bind. What a feature learned is taken over."""
+    """Everything a feature learned or was told stays with it."""
     device = GreeDevice(name="Study", mac_addr=unit.mac)
     device.features[Answered].told = 7
 
@@ -170,54 +179,83 @@ async def test_a_new_bind_builds_the_list_again_and_keeps_what_was_learned(
             local_controller_mac=unit.mac, local_transport=transport
         )
 
-        assert device.features[Answered] is not first
+        assert device.features[Answered] is first
         assert device.features[Answered].told == 7
     finally:
         await transport.disconnect()
 
 
-class HeldPower(Feature):
-    """A feature that asks for a hold after each write, as a slow unit would."""
+async def bound(unit: FakeGreeDevice, **kwargs: Any) -> GreeDevice:
+    """Bind a new device to the fake unit, and close the connection again."""
+    device = GreeDevice(name="Study", mac_addr=unit.mac, **kwargs)
+    await (await bind(device, unit)).disconnect()
+    return device
 
-    def __init__(self) -> None:
-        """Use Pow, held for a minute."""
-        super().__init__([GreeProp.POWER], hold_after_write=60.0)
 
-
-async def test_a_feature_with_a_hold_keeps_its_value_on_a_standalone_unit(
-    unit: FakeGreeDevice, monkeypatch: pytest.MonkeyPatch
+async def test_supported_needs_the_answer_and_the_configuration(
+    unit: FakeGreeDevice,
 ) -> None:
-    """The hold hook of a feature works without a gateway. No real feature uses it yet."""
-    real_features_for = device_module.features_for
-    monkeypatch.setattr(
-        device_module,
-        "features_for",
-        lambda kind: [*real_features_for(kind), HeldPower()],
-    )
-    device = GreeDevice(name="Study", mac_addr=unit.mac)
-    transport = await bind(device, unit)
+    """get() asks what the unit has, supported() also what the user configured."""
+    capabilities = [p for p in GreeProp if p is not GreeProp.FEAT_HEALTH]
+    features = (await bound(unit, capabilities=capabilities)).features
+
+    assert features.get(Health) is not None
+    assert features.offers(Health)
+    assert features.supported(Health) is None
+    assert features.supported(XFan) is features[XFan]
+
+
+async def test_the_light_sensor_is_only_offered_with_a_display() -> None:
+    """The sensor only works while the display is on."""
+    fake = FakeGreeDevice(unsupported_props={GreeProp.FEAT_LIGHT.value})
+    await fake.start()
     try:
-        assert not device.is_sub_unit
-        unit.stale_reads_after_cmd = 100
-        device.state.set(GreeProp.POWER, 0)
-
-        await device.push_device_status()
-
-        assert device.gather_diagnostics()["state_held"] == {GreeProp.POWER.value: 0}
-        assert device.state.get(GreeProp.POWER) == 0
+        features = (await bound(fake)).features
     finally:
-        await transport.disconnect()
+        fake.close()
+
+    assert LightSensor in features
+    assert Light not in features
+    assert not features.offers(LightSensor)
 
 
-def test_a_fan_speed_the_kind_does_not_allow_is_refused() -> None:
-    """A kind can limit the fan speeds. The default allows every speed."""
-    assert Fan().speeds == tuple(FanSpeed)
+async def test_the_shared_readers_have_a_value_without_the_feature() -> None:
+    """Every layer reads the same default for a unit that lacks the column."""
+    fake = FakeGreeDevice(
+        unsupported_props={"Pow", "Mod", "TemUn", "TemUnit", "SetTem", "StTem"}
+    )
+    await fake.start()
+    try:
+        device = await bound(fake)
+    finally:
+        fake.close()
 
-    fan = Fan(speeds=(FanSpeed.low, FanSpeed.high))
-    fan.attach(GreeDevice(name="Study", mac_addr="a1b2c3d4e5f6"))
+    assert not is_on(device)
+    assert operation_mode(device) is OperationMode.auto
+    assert temperature_unit(device) is TemperatureUnits.C
 
-    with pytest.raises(GreeUnsupportedState):
-        fan.set(FanSpeed.medium)
+
+async def test_humidity_control_turns_off_in_an_unknown_mode(
+    unit: FakeGreeDevice,
+) -> None:
+    """Turning it off is always allowed, so it does not read the mode."""
+    unit.values.update({"Mod": 9, "Dmod": 0, "Dwet": 5})
+    device = await bound(unit)
+
+    device.features[HumidityControl].check(HumidityControlMode.disabled)
+
+
+@pytest.mark.parametrize("feature", [EnergySaving, SmartHeat])
+async def test_energy_saving_and_smart_heat_override_the_fan_and_the_target(
+    unit: FakeGreeDevice, feature: type[EnergySaving | SmartHeat]
+) -> None:
+    """The unit ignores the fan, turbo, quiet and the target while one is on."""
+    device = await bound(unit)
+    assert not device.features.fan_and_target_ignored
+
+    device.state.set_bool(device.features[feature].column, True)
+
+    assert device.features.fan_and_target_ignored
 
 
 class Recorder(Feature):
@@ -259,3 +297,22 @@ def test_a_rule_does_not_start_a_second_round() -> None:
 
     assert loud.heard == [(Answered, 1)]
     assert quiet.heard == [(Answered, 1)]
+
+
+@pytest.mark.parametrize("kind", list(DeviceType))
+def test_every_kind_has_the_same_features_in_the_same_order(kind: DeviceType) -> None:
+    """The order decides the order of the rules, so a kind cannot change it."""
+    assert [type(f) for f in features_for(kind)] == [
+        type(f) for f in features_for(DeviceType.AC_UNIT)
+    ]
+
+
+def test_the_facts_of_each_kind() -> None:
+    """Only a zone has no climate entity, and only the ducted unit drives zones."""
+    assert set(KINDS) == set(DeviceType)
+    assert [k for k, facts in KINDS.items() if not facts.has_climate] == [
+        DeviceType.ZONE
+    ]
+    assert [k for k, facts in KINDS.items() if facts.drives_zones] == [
+        DeviceType.ZONE_CONTROLLER
+    ]

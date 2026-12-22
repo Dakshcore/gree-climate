@@ -1,13 +1,16 @@
-"""Power, the damper of a zone, and the beeper."""
+"""Power and the beeper."""
 
-from typing import ClassVar, Self, override
+from typing import TYPE_CHECKING, Self, override
 
 from ..api import GreeProp
 from .base import Feature
 
+if TYPE_CHECKING:
+    from ..device import GreeDevice
+
 
 class Power(Feature):
-    """Turns the unit on or off."""
+    """Turns the unit on or off. On a zone it opens and closes the damper."""
 
     def __init__(self, column: GreeProp = GreeProp.POWER) -> None:
         """Use this column for on and off."""
@@ -21,16 +24,14 @@ class Power(Feature):
 
     def set(self, value: bool) -> None:
         """Turn the unit on or off."""
+        self.tell_others(value)
         self.state.set_bool(self.column, value)
 
 
-class ZoneDamper(Power):
-    """The Pow of a zone of a zone controller: it opens and closes the damper.
-
-    A zone has no mode of its own, so it has no climate entity. Its switch and
-    its target temperature come from the switch and number platforms. A
-    closed zone still counts as in use for the setpoint memory.
-    """
+def is_on(device: GreeDevice) -> bool:
+    """Return True if a device is on, False for a device without power."""
+    power = device.features.get(Power)
+    return power is not None and power.value
 
 
 class Beeper(Feature):
@@ -42,8 +43,6 @@ class Beeper(Feature):
     when the user configured the beeper feature: some units do not answer a
     command that holds these columns (issue 633).
     """
-
-    write_only: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -69,10 +68,11 @@ class Beeper(Feature):
     def set(self, value: bool) -> None:
         """Set whether the unit beeps. It is sent with the next command."""
         self._on = value
+        self.tell_others(value)
 
     def write(self) -> None:
         """Put the setting in the pending values of the next command."""
-        if self.supports(self.off_column):
+        if self.state.supports(self.off_column):
             self.state.set(self.off_column, 0 if self._on else 1)
-        if self.supports(self.on_column):
+        if self.state.supports(self.on_column):
             self.state.set(self.on_column, 1 if self._on else 0)

@@ -399,7 +399,7 @@ async def test_a_stored_half_degree_goes_out_whole_with_half_degrees_off(
 ) -> None:
     """A 19.5 stored while half degrees were on comes back as 20 once they are off.
 
-    Recall goes through set_target_temperature(), which rounds to a whole
+    Recall goes through TargetTemperature.set(), which rounds to a whole
     degree, a half going up, and clears every half degree column.
     """
     fake, device = unit

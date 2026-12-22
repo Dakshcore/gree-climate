@@ -11,6 +11,20 @@ from .aiogree.api import (
     TemperatureUnits,
     VerticalSwingMode,
 )
+from .aiogree.features import Feature
+from .aiogree.features.comfort import AuxiliaryHeat, EnergySaving, Sleep, SmartHeat
+from .aiogree.features.humidity import HumidityControl
+from .aiogree.features.power import Beeper, Power
+from .aiogree.features.sensors import CompressorFrequency
+from .aiogree.features.switches import (
+    AntiDirectBlow,
+    FreshAir,
+    Health,
+    Light,
+    LightSensor,
+    UvLamp,
+    XFan,
+)
 
 DOMAIN = "gree_custom"
 
@@ -147,6 +161,9 @@ ATTR_AUTO_LIGHT = "auto_light"
 ATTR_SVC_PROPS = "prop_list"
 
 # Map each feature constant to its corresponding GreeProp
+# The columns to poll and write for each feature the user configures. This is
+# known before the bind, so it cannot come from the features of a device. What
+# a unit has comes from FEATURE_CLASSES.
 ATTR_FEATURES_TO_PROP_MAP: dict[str, list[GreeProp]] = {
     GATTR_BEEPER: [GreeProp.BEEPER, GreeProp.BEEPER_NEW],
     GATTR_FEAT_FRESH_AIR: [GreeProp.FEAT_FRESH_AIR],
@@ -198,19 +215,24 @@ ATTR_SENSORS_TO_PROP_MAP: dict[str, list[GreeProp]] = {
     GATTR_ENERGY: [GreeProp.SENSOR_ENERGY_TOTAL, GreeProp.SENSOR_ENERGY_ENABLED],
 }
 
-CONF_TO_PROP_FEATURE_MAP: dict[str, list[GreeProp]] = {
-    GATTR_TEMP_UNITS: [
-        GreeProp.TARGET_TEMPERATURE_UNIT_1,
-        GreeProp.TARGET_TEMPERATURE_UNIT_2,
-    ],
-    GATTR_ZONE_TARGET_TEMPERATURE: [
-        GreeProp.TARGET_TEMPERATURE_1,
-        GreeProp.TARGET_TEMPERATURE_2,
-    ],
-    # SENSORS
-    **ATTR_SENSORS_TO_PROP_MAP,
-    # FEATURES
-    **ATTR_FEATURES_TO_PROP_MAP,
+# The feature component behind each feature the user can configure. The options
+# form offers the ones the unit has, in this order.
+FEATURE_CLASSES: dict[str, type[Feature]] = {
+    GATTR_BEEPER: Beeper,
+    GATTR_FEAT_FRESH_AIR: FreshAir,
+    GATTR_FEAT_XFAN: XFan,
+    GATTR_FEAT_SLEEP_MODE: Sleep,
+    GATTR_FEAT_SMART_HEAT_8C: SmartHeat,
+    GATTR_FEAT_LIGHT: Light,
+    GATTR_FEAT_SENSOR_LIGHT: LightSensor,
+    GATTR_FEAT_HEALTH: Health,
+    GATTR_FEAT_UV_LAMP: UvLamp,
+    GATTR_ANTI_DIRECT_BLOW: AntiDirectBlow,
+    GATTR_FEAT_ENERGY_SAVING: EnergySaving,
+    GATTR_FEAT_HUMIDITY: HumidityControl,
+    GATTR_FEAT_AUXILIARY_HEAT: AuxiliaryHeat,
+    GATTR_ZONE: Power,
+    GATTR_COMPRESSOR_RUNNING: CompressorFrequency,
 }
 
 

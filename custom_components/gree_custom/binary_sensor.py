@@ -34,12 +34,11 @@ class GreeBinarySensorDescription(
 SENSOR_TYPES: list[GreeBinarySensorDescription] = [
     GreeBinarySensorDescription(
         key=GATTR_FAULTS,
+        feature=Fault,
         translation_key=GATTR_FAULTS,
         device_class=BinarySensorDeviceClass.PROBLEM,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: (
-            (f := device.features.get(Fault)) is not None and f.value
-        ),
+        value_func=lambda device: device.features[Fault].value,
         auto_device_support=True,
     ),
     # Created only when the user turns on the opt-in feature Compressor
@@ -48,15 +47,12 @@ SENSOR_TYPES: list[GreeBinarySensorDescription] = [
     # like the other compressor sensors.
     GreeBinarySensorDescription(
         key=GATTR_COMPRESSOR_RUNNING,
+        feature=CompressorFrequency,
         translation_key=GATTR_COMPRESSOR_RUNNING,
         device_class=BinarySensorDeviceClass.RUNNING,
         entity_registry_enabled_default=False,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_func=lambda device: (
-            None
-            if (f := device.features.get(CompressorFrequency)) is None
-            else f.running
-        ),
+        value_func=lambda device: device.features[CompressorFrequency].running,
     ),
 ]
 

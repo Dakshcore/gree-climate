@@ -87,7 +87,7 @@ and says what to report.
 | `test_discovery_merge.py` | Cloud discovery and merging it with the local list |
 | `test_cloud_api.py` | Login, homes, devices, duplicates, firmware info |
 | `test_kind_pins.py` | What each kind of unit polls and sends, recorded before the feature components: the ordered poll columns of a standalone unit (with and without Quiet configured), a VRF unit, the ducted unit and a zone, and the commands one user action sends in wire order, with what the device reads after it. Every device call goes through `act()` and `snapshot()` |
-| `test_features.py` | The feature components: lookup with `get()` and `[]`, the filter after the bind, `adopt()` at a new bind, the hold hook, the allowed fan speeds, and the guard of `on_user_write` |
+| `test_features.py` | The feature components: lookup with `get()` and `[]`, `supported()` and `offers()`, the filter after the bind, the shared readers, the same feature order for every kind, the facts of each kind, and the guard of `on_user_write` |
 | `test_device_state.py` | Reads, pending values, held values and their TTL, what counts as supported, pruning |
 | `test_device_api_client.py` | Bind and its log levels, the column probe (its order, the test unit, silence above the limit, a module that drops off the network after a large request, issue 691), diagnostic sweeps and the canary, listeners, one bind shared by the sub-units of a controller |
 | `test_device.py` | The poll cycle, a bind on a unit that drops off the network after a large request (issue 691), the second status read at bind over the cloud, a copy of an empty info sweep reply at bind (replay of a 5.0.9 log), a V2 info reply that is not UTF-8, a failed first status that takes the device off the transport, a failed command and the Quiet fallback, and the rules between features |
@@ -96,15 +96,14 @@ and says what to report.
 | `config_flow/test_registry_lookup.py` | `get_device_by_identifier` finds only the device of its own config entry |
 | `config_flow/test_compressor.py` | Compressor entities with and without compressor data and with and without the feature Compressor Running, disabled by default and in the Diagnostic category, the outdoor sensor of a new and an existing device, `hvac_action`, the repair issue `compressor_frequency_zero` |
 | `config_flow/test_auto_switches.py` | Auto Display Light and Auto X-Fan switches: restoring or turning them off leaves the unit's Display Light and X-Fan unchanged |
+| `config_flow/test_missing_columns.py` | Every platform on a unit that leaves out one column, for each polled column: all entities are set up and read without an error. Also the entities that go away with their column, and a zone without `Pow` |
 | `config_flow/test_energy.py` | Cumulative energy sensor (`ElcAll`): created and enabled when reported (at 0 only with `ElcEn=1`), updated on poll, omitted when the unit does not answer `ElcAll` or answers 0 without `ElcEn=1`, a pushed `ElcAll` over the cloud and no sensor for the same unit over UDP, restored over a reload, also when shown in another unit, restore data stored for the Energy sensor only, never falling back to an older value |
 | `config_flow/test_translations.py` | Every config flow key, exception and sensor name has a text in every language; every language has exactly the keys and placeholders of `en` |
 | `config_flow/test_config_schema.py` | The `gree_custom:` YAML schema: the shipped `manual-configuration.yaml`, the defaults of a minimal device, the VRF MAC forms, and the blocks it refuses |
 | `config_flow/test_migration_convert.py` | The 4.x to 5.0 conversion in `migration.py`: defaults left out, swing modes by wire value, the VRF key, the unique ID map and the generated YAML block |
 | `config_flow/test_legacy_entries_repair.py` | The repair issue `legacy_entries` and its fix flow: which disabled 4.x entries it offers and removes, and which it keeps (an enabled entry, a device that did not move, an entry a YAML device needs, the built-in `gree` entry, an installed 4.x folder) |
 
-783 tests in all, protocol and config flow together (HA 2026.11.1, December 2026). The protocol tests cover about 94 percent of `aiogree/`.
-One config flow test is a strict `xfail`: it shows a known defect and starts to
-fail as soon as the defect is fixed, so the marker gets removed with the fix.
+989 tests in all, protocol and config flow together (HA 2026.11.1, December 2026). The protocol tests cover about 94 percent of `aiogree/`.
 Check the coverage of the day with:
 
 ```bash
