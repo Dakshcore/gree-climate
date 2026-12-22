@@ -15,12 +15,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .aiogree.api import HumidityControlMode, OperationMode, SleepMode
+from .aiogree.api import HumidityControlMode, SleepMode
 from .aiogree.device import GreeDevice
 from .aiogree.errors import GreeContinuousDryUnavailable
 from .aiogree.features.comfort import EnergySaving, Sleep, SmartHeat
 from .aiogree.features.humidity import HumidityControl
-from .aiogree.features.mode import operation_mode
+from .aiogree.features.mode import in_its_modes
 from .aiogree.features.power import Beeper, Power
 from .aiogree.features.switches import (
     AntiDirectBlow,
@@ -94,9 +94,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         key=GATTR_FEAT_XFAN,
         feature=XFan,
         translation_key=GATTR_FEAT_XFAN,
-        additional_available_func=lambda device: (
-            operation_mode(device) in [OperationMode.cool, OperationMode.dry]
-        ),
+        additional_available_func=lambda device: in_its_modes(device.features[XFan]),
         value_func=lambda device, _: device.features[XFan].value,
         set_func=lambda device, _, value: device.features[XFan].set(value),
     ),
@@ -114,11 +112,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         key=GATTR_FEAT_SLEEP_MODE,
         feature=Sleep,
         translation_key=GATTR_FEAT_SLEEP_MODE,
-        additional_available_func=(
-            lambda device: (
-                operation_mode(device) in [OperationMode.cool, OperationMode.heat]
-            )
-        ),
+        additional_available_func=lambda device: in_its_modes(device.features[Sleep]),
         value_func=lambda device, _: (
             device.features[Sleep].value is not SleepMode.disabled
         ),
@@ -130,8 +124,8 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         key=GATTR_FEAT_SMART_HEAT_8C,
         feature=SmartHeat,
         translation_key=GATTR_FEAT_SMART_HEAT_8C,
-        additional_available_func=(
-            lambda device: operation_mode(device) is OperationMode.heat
+        additional_available_func=lambda device: in_its_modes(
+            device.features[SmartHeat]
         ),
         value_func=lambda device, _: device.features[SmartHeat].value,
         set_func=lambda device, _, value: device.features[SmartHeat].set(value),
@@ -161,8 +155,8 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         key=GATTR_FEAT_ENERGY_SAVING,
         feature=EnergySaving,
         translation_key=GATTR_FEAT_ENERGY_SAVING,
-        additional_available_func=(
-            lambda device: operation_mode(device) is OperationMode.cool
+        additional_available_func=lambda device: in_its_modes(
+            device.features[EnergySaving]
         ),
         value_func=lambda device, _: device.features[EnergySaving].value,
         set_func=lambda device, _, value: device.features[EnergySaving].set(value),

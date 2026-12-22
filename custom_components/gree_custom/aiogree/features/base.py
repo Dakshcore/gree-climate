@@ -8,9 +8,9 @@ kinds.py. See docs/architecture.md, section Feature components.
 """
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Self, TypeVar, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar, override
 
-from ..api import GreeProp
+from ..api import GreeProp, OperationMode
 from ..errors import GreeFeatureUnavailable
 
 if TYPE_CHECKING:
@@ -22,8 +22,17 @@ class Feature:
     """One thing a unit can do or report.
 
     The columns are settings of the constructor, so a kind of unit can use
-    other columns for the same feature.
+    other columns for the same feature. Every feature can be made without
+    arguments. It then has its default columns: the poll list is made from
+    those, before the bind tells the kind of unit.
     """
+
+    # The operation modes in which the unit has this feature. None means every
+    # mode. Ask in_its_modes() in mode.py.
+    modes: ClassVar[tuple[OperationMode, ...] | None] = None
+    # Features this one cannot work without. Their columns are polled with it,
+    # and the options form only offers it when the unit has them too.
+    needs: ClassVar[tuple[type[Feature], ...]] = ()
 
     def __init__(self, columns: Sequence[GreeProp] = ()) -> None:
         """Set up the feature with the columns it reads and writes."""
@@ -95,9 +104,11 @@ class Feature:
 
         This is detection too, so a feature the user turned off is still
         offered. It is stricter than answered(): the unit must answer every
-        main column.
+        main column, and have the features this one needs.
         """
-        return all(self.state.detects(column) for column in self.main_columns)
+        return all(self.state.detects(column) for column in self.main_columns) and all(
+            self.device.features.offers(needed) for needed in self.needs
+        )
 
     def supported(self) -> bool:
         """Return True if the unit has this feature and the user configured it.
@@ -128,6 +139,31 @@ class Feature:
     def tell_others(self, value: object) -> None:
         """Pass a user write of this feature on to the other features."""
         self.device.features.tell_others(self, value)
+
+
+class ColumnFeature(Feature):
+    """A feature that is one column."""
+
+    default_column: ClassVar[GreeProp]
+
+    def __init__(self, column: GreeProp | None = None) -> None:
+        """Use this column, or the default column of the feature."""
+        self.column = self.default_column if column is None else column
+        super().__init__([self.column])
+
+
+class OnOffFeature(ColumnFeature):
+    """A feature that is one on/off column: 0 is off, 1 is on, no rules."""
+
+    @property
+    def value(self) -> bool:
+        """Return True if the feature is on."""
+        return self.state.get_bool(self.column)
+
+    def set(self, value: bool) -> None:
+        """Turn the feature on or off."""
+        self.tell_others(value)
+        self.state.set_bool(self.column, value)
 
 
 F = TypeVar("F", bound=Feature)

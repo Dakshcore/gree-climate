@@ -17,7 +17,6 @@ from custom_components.gree_custom.aiogree.features.swing import VerticalSwing
 from custom_components.gree_custom.const import (
     ATTR_AUTO_LIGHT,
     ATTR_AUTO_XFAN,
-    ATTR_FEATURES_TO_PROP_MAP,
     CONF_FEATURES,
     DOMAIN,
     FEATURE_CLASSES,
@@ -33,7 +32,7 @@ from tests.config_flow.conftest import MAC_A, GreeEnv, add_entry
 from tests.fakes.device import FakeGreeDevice
 from tests.fakes.zone import FakeZoneController
 
-ALL_FEATURES = [f for f in ATTR_FEATURES_TO_PROP_MAP if f != GATTR_ZONE]
+ALL_FEATURES = [f for f in FEATURE_CLASSES if f != GATTR_ZONE]
 PLATFORMS = (
     Platform.BINARY_SENSOR,
     Platform.CLIMATE,
@@ -109,11 +108,6 @@ def entity_id(hass: HomeAssistant, entry: ConfigEntry, key: str) -> str | None:
         ),
         None,
     )
-
-
-def test_every_feature_of_the_form_has_a_component() -> None:
-    """The form and the poll list must know the same features."""
-    assert list(FEATURE_CLASSES) == list(ATTR_FEATURES_TO_PROP_MAP)
 
 
 @pytest.mark.parametrize("missing", POLLED_PROPS, ids=lambda prop: prop.name)

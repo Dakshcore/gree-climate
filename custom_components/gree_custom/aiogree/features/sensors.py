@@ -10,14 +10,14 @@ from typing import Any, ClassVar, override
 from ..api import GreeProp
 from ..const import ENERGY_SCALE
 from ..helpers import TempOffsetResolver
-from .base import Feature
+from .base import ColumnFeature, Feature
 
 # The outdoor, compressor and coil temperatures. Like the room sensor, they
 # may carry an offset of 40, which is detected from the values seen
 # (TempOffsetResolver). The window is the plausible range in Celsius for each
-# sensor, set in the class of each. It is wider than the room window, because the outdoor air, a coil and
-# the compressor go far below or above the room. A wide window leaves many
-# values undecided, for example 48 is 48 or 8 degrees. While undecided, these
+# sensor, set in the class of each. It is wider than the room window, because
+# the outdoor air, a coil and the compressor go far below or above the room. A
+# wide window leaves many values undecided, for example 48 is 48 or 8 degrees. While undecided, these
 # sensors follow the room sensor: a unit whose room sensor has the offset most
 # likely has it here too. When the room sensor is undecided as well, the offset
 # is assumed. The room sensor itself assumes no offset while undecided, because
@@ -154,13 +154,10 @@ class Humidity(_GroupSensor):
         return self._raw()
 
 
-class Fault(Feature):
+class Fault(ColumnFeature):
     """The error display of the unit: 0 means no error."""
 
-    def __init__(self, column: GreeProp = GreeProp.SENSOR_FAULT) -> None:
-        """Use this column."""
-        super().__init__([column])
-        self.column = column
+    default_column = GreeProp.SENSOR_FAULT
 
     @property
     def value(self) -> bool:
@@ -168,7 +165,7 @@ class Fault(Feature):
         return self.state.get_bool(self.column)
 
 
-class CompressorFrequency(Feature):
+class CompressorFrequency(ColumnFeature):
     """The compressor frequency in Hz, 0 while the compressor rests.
 
     The column is kept when the unit answers it, also at 0: it is 0 while the
@@ -178,10 +175,11 @@ class CompressorFrequency(Feature):
     frequency stays 0.
     """
 
-    def __init__(self, column: GreeProp = GreeProp.SENSOR_COMPRESSOR_FREQUENCY) -> None:
+    default_column = GreeProp.SENSOR_COMPRESSOR_FREQUENCY
+
+    def __init__(self, column: GreeProp | None = None) -> None:
         """Use this column."""
-        super().__init__([column])
-        self.column = column
+        super().__init__(column)
         # True once the frequency was above 0. The coordinator uses it to
         # raise a repair issue for a unit that always answers 0 (issue 615).
         self.seen = False
@@ -217,16 +215,15 @@ class CompressorFrequency(Feature):
             self.seen = True
 
 
-class _TelemetryTemperature(Feature):
+class _TelemetryTemperature(ColumnFeature):
     """A compressor or coil temperature in Celsius, kept only when it is not 0."""
 
     # The plausible range of the sensor in Celsius
     window_c: ClassVar[tuple[float, float]]
 
-    def __init__(self, column: GreeProp) -> None:
+    def __init__(self, column: GreeProp | None = None) -> None:
         """Use this column, with the plausible window of its sensor."""
-        super().__init__([column])
-        self.column = column
+        super().__init__(column)
         low, high = self.window_c
         self.resolver = TempOffsetResolver(
             indoor_min=low, indoor_max=high, assume_offset=True
@@ -251,37 +248,22 @@ class _TelemetryTemperature(Feature):
 class CompressorTemperature(_TelemetryTemperature):
     """The temperature of the compressor."""
 
-    window_c: ClassVar[tuple[float, float]] = (-30.0, 120.0)
-
-    def __init__(
-        self, column: GreeProp = GreeProp.SENSOR_COMPRESSOR_TEMPERATURE
-    ) -> None:
-        """Use this column."""
-        super().__init__(column)
+    default_column = GreeProp.SENSOR_COMPRESSOR_TEMPERATURE
+    window_c = (-30.0, 120.0)
 
 
 class IndoorCoilTemperature(_TelemetryTemperature):
     """The temperature of the coil of the indoor unit."""
 
-    window_c: ClassVar[tuple[float, float]] = (-10.0, 70.0)
-
-    def __init__(
-        self, column: GreeProp = GreeProp.SENSOR_INDOOR_COIL_TEMPERATURE
-    ) -> None:
-        """Use this column."""
-        super().__init__(column)
+    default_column = GreeProp.SENSOR_INDOOR_COIL_TEMPERATURE
+    window_c = (-10.0, 70.0)
 
 
 class OutdoorCoilTemperature(_TelemetryTemperature):
     """The temperature of the coil of the outdoor unit."""
 
-    window_c: ClassVar[tuple[float, float]] = (-35.0, 70.0)
-
-    def __init__(
-        self, column: GreeProp = GreeProp.SENSOR_OUTDOOR_COIL_TEMPERATURE
-    ) -> None:
-        """Use this column."""
-        super().__init__(column)
+    default_column = GreeProp.SENSOR_OUTDOOR_COIL_TEMPERATURE
+    window_c = (-35.0, 70.0)
 
 
 class EnergyTotal(Feature):

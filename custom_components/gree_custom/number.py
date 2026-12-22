@@ -16,19 +16,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .aiogree.api import HumidityControlMode, OperationMode, TemperatureUnits
-from .aiogree.const import (
-    MAX_HUM_COOL_P,
-    MAX_HUM_DRY_P,
-    MAX_TEMP_C,
-    MAX_TEMP_F,
-    MIN_HUM_COOL_P,
-    MIN_HUM_DRY_P,
-    MIN_TEMP_C,
-    MIN_TEMP_F,
-)
+from .aiogree.const import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
 from .aiogree.device import GreeDevice
 from .aiogree.features.humidity import HumidityControl
-from .aiogree.features.mode import operation_mode
+from .aiogree.features.mode import in_its_modes, operation_mode
 from .aiogree.features.temperature import TargetTemperature, temperature_unit
 from .const import (
     GATTR_FEAT_HUMIDITY,
@@ -74,19 +65,11 @@ NUMBER_TYPES: list[GreeNumberDescription] = [
             int(value)
         ),
         additional_available_func=lambda device: (
-            operation_mode(device) in (OperationMode.cool, OperationMode.dry)
+            in_its_modes(device.features[HumidityControl])
             and device.features[HumidityControl].value is HumidityControlMode.target_dry
         ),
-        min_func=lambda device: (
-            MIN_HUM_COOL_P
-            if operation_mode(device) == OperationMode.cool
-            else MIN_HUM_DRY_P
-        ),
-        max_func=lambda device: (
-            MAX_HUM_COOL_P
-            if operation_mode(device) == OperationMode.cool
-            else MAX_HUM_DRY_P
-        ),
+        min_func=lambda device: device.features[HumidityControl].target_range[0],
+        max_func=lambda device: device.features[HumidityControl].target_range[1],
         updates_device=True,
     ),
     GreeNumberDescription(

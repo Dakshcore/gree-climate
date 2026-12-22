@@ -11,12 +11,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
-from .aiogree.api import (
-    AuxiliaryHeatMode,
-    HumidityControlMode,
-    OperationMode,
-    TemperatureUnits,
-)
+from .aiogree.api import AuxiliaryHeatMode, HumidityControlMode, TemperatureUnits
 from .aiogree.device import GreeDevice
 from .aiogree.errors import (
     GreeContinuousDryUnavailable,
@@ -25,7 +20,7 @@ from .aiogree.errors import (
 )
 from .aiogree.features.comfort import AuxiliaryHeat
 from .aiogree.features.humidity import HumidityControl
-from .aiogree.features.mode import operation_mode
+from .aiogree.features.mode import in_its_modes
 from .aiogree.features.temperature import TemperatureUnit, temperature_unit
 from .const import (
     DOMAIN,
@@ -49,24 +44,6 @@ class GreeSelectDescription(
     value_func: Callable[[GreeDevice], str | None]
     set_func: Callable[[GreeDevice, str], None]
     updates_device: bool = True
-
-
-def _humidity_control_options(device: GreeDevice) -> list[str]:
-    """Return the Humidity Control modes of the current operation mode.
-
-    Smart only works in Cool and Continuous only in Dry. In the other modes
-    the select is unavailable, so it keeps every mode and its state stays valid.
-    """
-    hidden: HumidityControlMode | None
-    match operation_mode(device):
-        case OperationMode.cool:
-            hidden = HumidityControlMode.continuous_dry
-        case OperationMode.dry:
-            hidden = HumidityControlMode.smart_dry
-        case _:
-            hidden = None
-
-    return [member.name for member in HumidityControlMode if member is not hidden]
 
 
 def _set_humidity_control_mode(device: GreeDevice, mode: str) -> None:
@@ -114,11 +91,13 @@ SELECT_TYPES: list[GreeSelectDescription] = [
         feature=HumidityControl,
         translation_key=GATTR_FEAT_HUMIDITY,
         options=[member.name for member in HumidityControlMode],
-        options_func=_humidity_control_options,
+        options_func=lambda device: [
+            mode.name for mode in device.features[HumidityControl].options
+        ],
         value_func=lambda device: device.features[HumidityControl].value.name,
         set_func=_set_humidity_control_mode,
-        additional_available_func=lambda device: (
-            operation_mode(device) in (OperationMode.cool, OperationMode.dry)
+        additional_available_func=lambda device: in_its_modes(
+            device.features[HumidityControl]
         ),
         updates_device=True,
     ),
@@ -135,8 +114,8 @@ SELECT_TYPES: list[GreeSelectDescription] = [
         set_func=lambda device, value: device.features[AuxiliaryHeat].set(
             AuxiliaryHeatMode[value]
         ),
-        additional_available_func=lambda device: (
-            operation_mode(device) in (OperationMode.heat, OperationMode.auto)
+        additional_available_func=lambda device: in_its_modes(
+            device.features[AuxiliaryHeat]
         ),
         updates_device=True,
     ),

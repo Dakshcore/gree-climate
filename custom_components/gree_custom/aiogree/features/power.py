@@ -3,29 +3,16 @@
 from typing import TYPE_CHECKING, Self, override
 
 from ..api import GreeProp
-from .base import Feature
+from .base import Feature, OnOffFeature
 
 if TYPE_CHECKING:
     from ..device import GreeDevice
 
 
-class Power(Feature):
+class Power(OnOffFeature):
     """Turns the unit on or off. On a zone it opens and closes the damper."""
 
-    def __init__(self, column: GreeProp = GreeProp.POWER) -> None:
-        """Use this column for on and off."""
-        super().__init__([column])
-        self.column = column
-
-    @property
-    def value(self) -> bool:
-        """Return True if the unit is on."""
-        return self.state.get_bool(self.column)
-
-    def set(self, value: bool) -> None:
-        """Turn the unit on or off."""
-        self.tell_others(value)
-        self.state.set_bool(self.column, value)
+    default_column = GreeProp.POWER
 
 
 def is_on(device: GreeDevice) -> bool:

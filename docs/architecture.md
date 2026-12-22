@@ -122,13 +122,13 @@ State lives in `DeviceState`, one per device.
 
 A device polls and writes only the props that its configured features and climate options need.
 
-- The capability list comes from `device_capabilities()` in `platform_helpers.py`. It is every `GreeProp`, minus the props of the features in `ATTR_FEATURES_TO_PROP_MAP` that the user did not turn on. `Dwet` belongs to Humidity Control, together with `Dmod`. A prop that two features share, such as `Lig`, is kept when either one is on.
+- The capability list comes from `device_capabilities()` in `platform_helpers.py`. It is every `GreeProp`, minus the columns of the features in `FEATURE_CLASSES` that the user did not turn on. The kind of unit is not known yet, so these are the default columns of each feature class, with the columns of the features it needs (`needs`): Light Sensor also polls `Lig`. `Dwet` belongs to Humidity Control, together with `Dmod`. A prop that two features share, such as `Lig`, is kept when either one is on.
 - The climate options leave out more props, but only when the option is set and empty. An option that is not set keeps its props, because the climate entity then uses its default list.
   - No HVAC modes: there is no climate entity, so `SetTem`, `TemRec`, `Add0.5` and `Add0.1` are left out. `Mod` is left out too, unless a feature that reads the mode is on: Sleep, Smart Heat 8°C, Energy Saving and Humidity Control check the mode before they turn on, Auxiliary Heat is only available in some modes, and Auto X-Fan acts in Cool. `StTem` and `StFahFlg` stay, because a zone uses them.
   - No fan modes: `WdSpd`, `Quiet` and `Tur` are left out. Without Quiet or Turbo in the list, `Quiet` or `Tur` is left out. A zone controller has turbo as a fan speed, so `WdSpd` stays while the list has any mode.
   - No vertical swing modes: `SwUpDn`. No horizontal swing modes: `SwingLfRig`.
   - Half degrees off: `Add0.5` and `Add0.1`. `TemRec` stays, because it is also the bit for whole degrees Fahrenheit. When the option is not set, both columns stay, because a zone then uses half degrees. The options form shows the field on `detects_half_degrees`, which ignores the capabilities.
-- Some props are never left out: `Pow`, which the zone feature maps to, and every prop in `ATTR_SENSORS_TO_PROP_MAP`, such as `CompressorFqy`. The temperature units are in no feature and no option, so they stay too.
+- Some props are never left out: `Pow`, which the zone feature maps to, and every column of `SENSOR_CLASSES`, such as `CompressorFqy`. The temperature units are in no feature and no option, so they stay too.
 - Entry setup passes the list to `GreeDevice`. The config flow does not, so a device bound in the flow keeps every prop.
 - Detection does not use the list. The bind asks for the full poll list and prunes on what the device answered. Only after that does `apply_capabilities()` take the other props out of the poll list.
 - A second bind of the same object keeps the detection of the props outside the list, because it can no longer see them.
@@ -140,7 +140,8 @@ A device polls and writes only the props that its configured features and climat
 
 What a unit can do lives in feature components, in `aiogree/features/`. `device.py` keeps only the core.
 
-- A feature (`Feature`) is one thing a unit can do or report: power, the mode, the fan speed, turbo, a sensor. It owns its columns, how it reads and writes them, and its rules. The columns are constructor settings.
+- A feature (`Feature`) is one thing a unit can do or report: power, the mode, the fan speed, turbo, a sensor. It owns its columns, how it reads and writes them, and its rules. The columns are constructor settings, and every feature can be made without them, with its default columns. Most features are one column: they extend `ColumnFeature`, or `OnOffFeature` for a plain on/off column, and only name their `default_column`.
+- The operation modes in which a feature works are in its `modes`, and `in_its_modes()` in `mode.py` checks them. The check of a feature uses it to refuse a write, and the entity uses it for its availability. So do not repeat these modes in an entity.
 - A kind of unit (a standalone unit, a VRF unit, the ducted unit of a zone controller, a zone) is not a subclass of the device. `features_for()` in `kinds.py` gives every kind the same features in the same order, and a kind only names the ones it sets up in its own way. The units of a zone controller have their own mode tables, and turbo as fan speed 6.
 - A fact about a kind that does not depend on what the unit answers is in `Kind`, and `device.kind` returns it: a zone has no climate entity (`has_climate`), and the ducted unit sets the mode of all its zones (`drives_zones`). Do not use a feature to find the kind of a unit: a feature is dropped when the unit does not answer its columns.
 - The bind builds the list again only when it finds another kind than before. Until the first bind a device is a standalone unit. `adopt()` lets a feature take over a user option that was set before that bind: the beeper setting and the half degree option.
@@ -154,12 +155,12 @@ There are three questions about a feature, and each has one call:
 | Does the unit have it, and did the user configure it? | `features.supported(X)`, or None (issue 633) | Creating entities, a rule that writes its own column |
 | Can the user turn it on? | `features.offers(X)` | The options form |
 
-`supported()` needs one of the main columns of a feature, `offers()` needs all of them. `main_columns` leaves out a helper column, such as the target of humidity control.
+`supported()` needs one of the main columns of a feature, `offers()` needs all of them, and also the features in `needs`. `main_columns` leaves out a helper column, such as the target of humidity control.
 
 The code outside `aiogree` asks for a feature and never for a column:
 
 - Every entity description names its `feature`. `supported_descriptions()` creates the entity only when the unit supports that feature, and the entity is unavailable when the feature is gone.
-- `FEATURE_CLASSES` in `const.py` names the feature behind each option of the features field. `ATTR_FEATURES_TO_PROP_MAP` still names the columns, because the poll list is made before the bind, when there are no features yet. A test keeps the two the same.
+- `FEATURE_CLASSES` in `const.py` names the feature behind each option of the features field. The poll list is made from the same classes, before the bind. So a kind of unit must keep the default columns of these features, and a test checks that.
 - A value with a default for a unit without the feature has one reader, next to its feature: `operation_mode()` (Auto), `temperature_unit()` (Celsius), `target_temperature()` (None) and `is_on()` (off).
 
 The core keeps the Quiet fallback in its push code. It tells `Quiet` with `use_fallback()` when the unit took the fallback value.

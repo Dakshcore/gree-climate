@@ -1,16 +1,13 @@
 """The swing of the vertical and the horizontal air blades."""
 
 from ..api import GreeProp, HorizontalSwingMode, VerticalSwingMode
-from .base import Feature
+from .base import ColumnFeature
 
 
-class VerticalSwing(Feature):
+class VerticalSwing(ColumnFeature):
     """The swing mode of the vertical air blades."""
 
-    def __init__(self, column: GreeProp = GreeProp.SWING_VERTICAL) -> None:
-        """Use this column."""
-        super().__init__([column])
-        self.column = column
+    default_column = GreeProp.SWING_VERTICAL
 
     @property
     def value(self) -> VerticalSwingMode:
@@ -25,13 +22,10 @@ class VerticalSwing(Feature):
         self.state.set(self.column, swing_mode)
 
 
-class HorizontalSwing(Feature):
+class HorizontalSwing(ColumnFeature):
     """The swing mode of the horizontal air blades, on a few units."""
 
-    def __init__(self, column: GreeProp = GreeProp.SWING_HORIZONTAL) -> None:
-        """Use this column."""
-        super().__init__([column])
-        self.column = column
+    default_column = GreeProp.SWING_HORIZONTAL
 
     @property
     def value(self) -> HorizontalSwingMode:

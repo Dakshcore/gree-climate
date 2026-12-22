@@ -4,13 +4,13 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from ..api import GreeProp, OperationMode
-from .base import Feature
+from .base import ColumnFeature, Feature
 
 if TYPE_CHECKING:
     from ..device import GreeDevice
 
 
-class Mode(Feature):
+class Mode(ColumnFeature):
     """The operation mode, with a read table and a write table per kind.
 
     Without tables the raw value is the OperationMode value. The units of a
@@ -19,9 +19,11 @@ class Mode(Feature):
     tables that differ.
     """
 
+    default_column = GreeProp.OP_MODE
+
     def __init__(
         self,
-        column: GreeProp = GreeProp.OP_MODE,
+        column: GreeProp | None = None,
         *,
         read_table: Mapping[int, OperationMode] | None = None,
         write_table: Mapping[OperationMode, int] | None = None,
@@ -29,15 +31,14 @@ class Mode(Feature):
         """Set up the mode.
 
         Args:
-            column: The mode column.
+            column: The mode column. None means the default column.
             read_table: Raw value to mode. A raw value that is not in it
                 reads as Auto. None means the raw value is the mode.
             write_table: Mode to raw value. None means the mode is the raw
                 value.
 
         """
-        super().__init__([column])
-        self.column = column
+        super().__init__(column)
         self.read_table = read_table
         self.write_table = write_table
 
@@ -71,3 +72,8 @@ def operation_mode(device: GreeDevice) -> OperationMode:
     """Return the operation mode of a device, Auto for a device without a mode."""
     mode = device.features.get(Mode)
     return OperationMode.auto if mode is None else mode.value
+
+
+def in_its_modes(feature: Feature) -> bool:
+    """Return True if the unit has this feature in its current operation mode."""
+    return feature.modes is None or operation_mode(feature.device) in feature.modes

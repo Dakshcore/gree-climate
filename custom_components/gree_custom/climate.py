@@ -793,7 +793,7 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
                 # The Auto X-FAN enables that feature if the device is set to a hvac mode that supports X-FAN
                 x_fan = self.device.features.get(XFan)
                 if self.coordinator.feature_auto_xfan and x_fan is not None:
-                    x_fan.set(hvac_mode in (HVACMode.COOL, HVACMode.DRY))
+                    x_fan.set(XFan.modes is None or new_mode in XFan.modes)
 
                 await self.async_turn_on()
 

@@ -14,9 +14,15 @@ from ..errors import (
 )
 from ..helpers import gree_get_target_humidity_p, gree_get_target_humidity_prop_from_p
 from .base import Feature
-from .mode import Mode, operation_mode
+from .mode import Mode, in_its_modes, operation_mode
 
 _LOGGER = logging.getLogger(__name__)
+
+# The humidity control modes that only one operation mode has.
+_ONLY_IN: Mapping[HumidityControlMode, OperationMode] = {
+    HumidityControlMode.smart_dry: OperationMode.cool,
+    HumidityControlMode.continuous_dry: OperationMode.dry,
+}
 
 
 class HumidityControl(Feature):
@@ -27,6 +33,8 @@ class HumidityControl(Feature):
     at the lowest value. So the last target of Cool and of Dry is kept in
     memory, until Home Assistant restarts.
     """
+
+    modes = (OperationMode.cool, OperationMode.dry)
 
     def __init__(
         self,
@@ -69,6 +77,20 @@ class HumidityControl(Feature):
             return HumidityControlMode.disabled
         return HumidityControlMode(raw_value)
 
+    @property
+    def options(self) -> list[HumidityControlMode]:
+        """The humidity control modes of the current operation mode.
+
+        Outside Cool and Dry that is every one. The select is unavailable
+        there, and its state must stay valid.
+        """
+        if not in_its_modes(self):
+            return list(HumidityControlMode)
+        unit_mode = operation_mode(self.device)
+        return [
+            m for m in HumidityControlMode if _ONLY_IN.get(m, unit_mode) is unit_mode
+        ]
+
     def check(self, mode: HumidityControlMode) -> None:
         """Refuse a mode outside its operation modes. Disabled is always allowed.
 
@@ -77,27 +99,22 @@ class HumidityControl(Feature):
         if mode is HumidityControlMode.disabled:
             return
 
-        unit_mode = operation_mode(self.device)
-        if unit_mode not in (OperationMode.cool, OperationMode.dry):
+        if not in_its_modes(self):
             raise GreeHumidityControlUnavailable(
                 "Humidity Control is only available in Cool and Dry modes"
             )
 
-        if (
-            mode == HumidityControlMode.smart_dry
-            and unit_mode is not OperationMode.cool
-        ):
+        if mode in self.options:
+            return
+
+        if mode is HumidityControlMode.smart_dry:
             raise GreeSmartDryUnavailable(
                 "Smart Dry is only available in Cool operation mode"
             )
 
-        if (
-            mode is HumidityControlMode.continuous_dry
-            and unit_mode is not OperationMode.dry
-        ):
-            raise GreeContinuousDryUnavailable(
-                "Continuous Dry is only available in Dry operation mode"
-            )
+        raise GreeContinuousDryUnavailable(
+            "Continuous Dry is only available in Dry operation mode"
+        )
 
     def set(self, mode: HumidityControlMode) -> None:
         """Set the mode, as a user write."""
@@ -133,7 +150,7 @@ class HumidityControl(Feature):
             case HumidityControlMode.smart_dry | HumidityControlMode.continuous_dry:
                 # The Gree app sends the lowest target of the mode: 40 % (Dwet
                 # 5) for smart in Cool, 30 % (Dwet 3) for continuous in Dry.
-                low, high = self._target_range()
+                low, high = self.target_range
                 target = gree_get_target_humidity_prop_from_p(low, low, high)
 
         self.state.update({self.mode_column: mode.value, self.target_column: target})
@@ -154,20 +171,14 @@ class HumidityControl(Feature):
                 "Humidity Control with a target humidity is only available in Normal Dry mode"
             )
 
-        unit_mode = operation_mode(self.device)
-        if unit_mode == OperationMode.cool:
-            target = gree_get_target_humidity_prop_from_p(
-                humidity_target_percentage, MIN_HUM_COOL_P, MAX_HUM_COOL_P
-            )
-        else:
-            target = gree_get_target_humidity_prop_from_p(
-                humidity_target_percentage, MIN_HUM_DRY_P, MAX_HUM_DRY_P
-            )
-
+        target = gree_get_target_humidity_prop_from_p(
+            humidity_target_percentage, *self.target_range
+        )
         self.state.set(self.target_column, target)
-        self._remember_target(unit_mode, target)
+        self._remember_target(operation_mode(self.device), target)
 
-    def _target_range(self) -> tuple[int, int]:
+    @property
+    def target_range(self) -> tuple[int, int]:
         """Return the lowest and highest target percentage of the current mode."""
         if operation_mode(self.device) == OperationMode.cool:
             return MIN_HUM_COOL_P, MAX_HUM_COOL_P
@@ -175,7 +186,7 @@ class HumidityControl(Feature):
 
     def _remember_target(self, mode: OperationMode, raw_value: int) -> None:
         """Keep the raw Dwet of target_dry for Cool or Dry."""
-        if mode in (OperationMode.cool, OperationMode.dry):
+        if mode in self.modes:
             self._targets[mode] = raw_value
 
     @override
@@ -210,7 +221,7 @@ class HumidityControl(Feature):
         That is the last target of the current mode, kept in the range of the
         mode, or the lowest value of the mode when there is none.
         """
-        low, high = self._target_range()
+        low, high = self.target_range
         raw_value = self._targets.get(operation_mode(self.device))
         percentage = low if raw_value is None else gree_get_target_humidity_p(raw_value)
         return gree_get_target_humidity_prop_from_p(percentage, low, high)

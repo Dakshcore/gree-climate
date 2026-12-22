@@ -18,9 +18,10 @@ from aiogree.api import (
 from aiogree.device import GreeDevice
 from aiogree.errors import GreeError, GreeFeatureUnavailable
 from aiogree.features import KINDS, Feature, FeatureSet, features_for
-from aiogree.features.comfort import EnergySaving, SmartHeat
+from aiogree.features.comfort import AuxiliaryHeat, EnergySaving, Sleep, SmartHeat
+from aiogree.features.fan import Turbo
 from aiogree.features.humidity import HumidityControl
-from aiogree.features.mode import operation_mode
+from aiogree.features.mode import in_its_modes, operation_mode
 from aiogree.features.power import is_on
 from aiogree.features.switches import Health, Light, LightSensor, XFan
 from aiogree.features.temperature import temperature_unit
@@ -243,6 +244,51 @@ async def test_humidity_control_turns_off_in_an_unknown_mode(
     device = await bound(unit)
 
     device.features[HumidityControl].check(HumidityControlMode.disabled)
+
+
+ALL_MODES = set(OperationMode)
+
+
+@pytest.mark.parametrize(
+    ("feature", "modes"),
+    [
+        (Sleep, {OperationMode.cool, OperationMode.heat}),
+        (Turbo, {OperationMode.cool, OperationMode.heat}),
+        (SmartHeat, {OperationMode.heat}),
+        (EnergySaving, {OperationMode.cool}),
+        (AuxiliaryHeat, {OperationMode.heat, OperationMode.auto}),
+        (HumidityControl, {OperationMode.cool, OperationMode.dry}),
+        (XFan, {OperationMode.cool, OperationMode.dry}),
+        (Health, ALL_MODES),
+    ],
+)
+async def test_a_feature_knows_its_modes(
+    unit: FakeGreeDevice, feature: type[Feature], modes: set[OperationMode]
+) -> None:
+    """The checks and the entities ask the feature in which modes it works."""
+    unit.values.update({"Dmod": 0, "Dwet": 5})
+    device = await bound(unit)
+
+    found = set()
+    for mode in OperationMode:
+        device.state.set(GreeProp.OP_MODE, mode)
+        if in_its_modes(device.features[feature]):
+            found.add(mode)
+
+    assert found == modes
+
+
+@pytest.mark.parametrize("kind", list(DeviceType))
+def test_a_kind_keeps_the_default_columns_of_a_configurable_feature(
+    kind: DeviceType,
+) -> None:
+    """The poll list is made from the default columns, before the kind is known.
+
+    Turbo is left out: its column follows the fan modes, and WdSpd stays then.
+    """
+    for feature in features_for(kind):
+        if not isinstance(feature, Turbo):
+            assert feature.columns == type(feature)().columns
 
 
 @pytest.mark.parametrize("feature", [EnergySaving, SmartHeat])

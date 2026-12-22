@@ -13,15 +13,17 @@ from ..errors import (
     GreeSleepUnavailable,
     GreeSmartHeatUnavailable,
 )
-from .base import Feature
+from .base import ColumnFeature, Feature
 from .fan import Fan
-from .mode import Mode, operation_mode
+from .mode import Mode, in_its_modes
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class Sleep(Feature):
     """Sleep: the target temperature changes slowly over the night. Cool and Heat only."""
+
+    modes = (OperationMode.cool, OperationMode.heat)
 
     def __init__(
         self,
@@ -57,10 +59,7 @@ class Sleep(Feature):
 
     def check(self, mode: SleepMode) -> None:
         """Refuse sleep outside Cool and Heat. Turning it off is always allowed."""
-        if mode is not SleepMode.disabled and operation_mode(self.device) not in (
-            OperationMode.cool,
-            OperationMode.heat,
-        ):
+        if mode is not SleepMode.disabled and not in_its_modes(self):
             raise GreeSleepUnavailable("Sleep is only available in Cool and Heat")
 
     def set(self, mode: SleepMode) -> None:
@@ -93,13 +92,11 @@ class Sleep(Feature):
         )
 
 
-class SmartHeat(Feature):
+class SmartHeat(ColumnFeature):
     """Smart heat (8ºC, anti-freeze). Heat only. The unit ignores the target and the fan."""
 
-    def __init__(self, column: GreeProp = GreeProp.FEAT_SMART_HEAT_8C) -> None:
-        """Use this column."""
-        super().__init__([column])
-        self.column = column
+    default_column = GreeProp.FEAT_SMART_HEAT_8C
+    modes = (OperationMode.heat,)
 
     @property
     def value(self) -> bool:
@@ -114,7 +111,7 @@ class SmartHeat(Feature):
 
     def check(self, value: bool) -> None:
         """Refuse smart heat outside Heat. Turning it off is always allowed."""
-        if value and operation_mode(self.device) is not OperationMode.heat:
+        if value and not in_its_modes(self):
             raise GreeSmartHeatUnavailable(
                 "Smart Heat mode is only available under Heat mode"
             )
@@ -129,7 +126,7 @@ class SmartHeat(Feature):
     def on_user_write(self, source: Feature, value: object) -> None:
         """Turn smart heat off for another mode, a fan speed, sleep or energy saving."""
         if isinstance(source, Mode):
-            if value != OperationMode.heat and self.value:
+            if value not in self.modes and self.value:
                 self.write(False)
         elif isinstance(source, Fan):
             if value is not FanSpeed.auto and self.value:
@@ -150,13 +147,11 @@ class SmartHeat(Feature):
         self.state.set_bool(self.column, value)
 
 
-class EnergySaving(Feature):
+class EnergySaving(ColumnFeature):
     """Energy saving. Cool only. The unit ignores the target and the fan."""
 
-    def __init__(self, column: GreeProp = GreeProp.FEAT_ENERGY_SAVING) -> None:
-        """Use this column."""
-        super().__init__([column])
-        self.column = column
+    default_column = GreeProp.FEAT_ENERGY_SAVING
+    modes = (OperationMode.cool,)
 
     @property
     def value(self) -> bool:
@@ -171,7 +166,7 @@ class EnergySaving(Feature):
 
     def check(self, value: bool) -> None:
         """Refuse energy saving outside Cool. Turning it off is always allowed."""
-        if value and operation_mode(self.device) is not OperationMode.cool:
+        if value and not in_its_modes(self):
             raise GreeEnergySavingUnavailable(
                 "Energy saving is only available under Cool mode."
             )
@@ -186,7 +181,7 @@ class EnergySaving(Feature):
     def on_user_write(self, source: Feature, value: object) -> None:
         """Turn energy saving off for another mode, a fan speed, sleep or smart heat."""
         if isinstance(source, Mode):
-            if value != OperationMode.cool and self.value:
+            if value not in self.modes and self.value:
                 self.write(False)
         elif isinstance(source, Fan):
             if value is not FanSpeed.auto and self.value:
@@ -214,13 +209,11 @@ def _turns_on(source: Feature, value: object) -> bool:
     return bool(value)
 
 
-class AuxiliaryHeat(Feature):
-    """Auxiliary electric heating, see AuxiliaryHeatMode for the values."""
+class AuxiliaryHeat(ColumnFeature):
+    """Auxiliary electric heating, see AuxiliaryHeatMode for the values. Heat and Auto only."""
 
-    def __init__(self, column: GreeProp = GreeProp.FEAT_AUXILIARY_HEAT) -> None:
-        """Use this column."""
-        super().__init__([column])
-        self.column = column
+    default_column = GreeProp.FEAT_AUXILIARY_HEAT
+    modes = (OperationMode.heat, OperationMode.auto)
 
     @property
     def value(self) -> AuxiliaryHeatMode | None:

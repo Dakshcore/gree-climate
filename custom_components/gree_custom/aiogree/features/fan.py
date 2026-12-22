@@ -5,34 +5,32 @@ from typing import override
 
 from ..api import QUIET_ON, QUIET_ON_FALLBACK, FanSpeed, GreeProp, OperationMode
 from ..errors import GreeTurboUnavailable
-from .base import Feature
-from .mode import Mode, operation_mode
+from .base import ColumnFeature, Feature
+from .mode import Mode, in_its_modes
 
 _LOGGER = logging.getLogger(__name__)
 
-# The modes in which turbo can be turned on.
-TURBO_MODES: tuple[OperationMode, ...] = (OperationMode.cool, OperationMode.heat)
 
-
-class Fan(Feature):
+class Fan(ColumnFeature):
     """The fan speed."""
+
+    default_column = GreeProp.FAN_SPEED
 
     def __init__(
         self,
-        column: GreeProp = GreeProp.FAN_SPEED,
+        column: GreeProp | None = None,
         *,
         turbo_value: int | None = None,
     ) -> None:
         """Set up the fan speed.
 
         Args:
-            column: The fan speed column.
+            column: The fan speed column. None means the default column.
             turbo_value: The raw value that means turbo, on a kind that has
                 turbo as a fan speed. It reads as High here; Turbo reports it.
 
         """
-        super().__init__([column])
-        self.column = column
+        super().__init__(column)
         self.turbo_value = turbo_value
 
     @property
@@ -53,7 +51,7 @@ class Fan(Feature):
         self.state.set(self.column, speed)
 
 
-class Turbo(Feature):
+class Turbo(ColumnFeature):
     """Turbo: the fan at its highest speed. Only in Cool and Heat.
 
     Most units have their own column for it. The units of a zone controller
@@ -61,9 +59,12 @@ class Turbo(Feature):
     speed column, and leaving turbo goes back to the highest normal speed.
     """
 
+    default_column = GreeProp.FEAT_TURBO_MODE
+    modes = (OperationMode.cool, OperationMode.heat)
+
     def __init__(
         self,
-        column: GreeProp = GreeProp.FEAT_TURBO_MODE,
+        column: GreeProp | None = None,
         *,
         fan_speed_value: int | None = None,
         off_outside_modes: bool = False,
@@ -72,15 +73,14 @@ class Turbo(Feature):
 
         Args:
             column: The turbo column, or the fan speed column when turbo is a
-                fan speed.
+                fan speed. None means the turbo column.
             fan_speed_value: The fan speed that is turbo. None means the
                 column is an on/off turbo column.
-            off_outside_modes: True when a change to a mode outside
-                TURBO_MODES turns turbo off. A standalone unit keeps Tur.
+            off_outside_modes: True when a change to a mode without turbo
+                turns turbo off. A standalone unit keeps Tur.
 
         """
-        super().__init__([column])
-        self.column = column
+        super().__init__(column)
         self.fan_speed_value = fan_speed_value
         self.off_outside_modes = off_outside_modes
 
@@ -98,7 +98,7 @@ class Turbo(Feature):
 
     def check(self, value: bool) -> None:
         """Refuse to turn turbo on outside its modes. Turning it off is always allowed."""
-        if value and operation_mode(self.device) not in TURBO_MODES:
+        if value and not in_its_modes(self):
             raise GreeTurboUnavailable(
                 "Turbo mode is only available under Cool or Heat modes"
             )
@@ -130,7 +130,7 @@ class Turbo(Feature):
             if value and self.supported():
                 self.write(False)
         elif isinstance(source, Mode):
-            if self.off_outside_modes and self.value and value not in TURBO_MODES:
+            if self.off_outside_modes and self.value and value not in self.modes:
                 self.write(False)
 
     def write(self, value: bool) -> None:
@@ -145,7 +145,7 @@ class Turbo(Feature):
             self.state.set(self.column, FanSpeed.high)
 
 
-class Quiet(Feature):
+class Quiet(ColumnFeature):
     """Quiet: the fan at its most quiet speed.
 
     The Gree app sends 2, not 1, to turn it on. On some units Quiet 1 does not
@@ -156,10 +156,11 @@ class Quiet(Feature):
     only, so each start tries again.
     """
 
-    def __init__(self, column: GreeProp = GreeProp.FEAT_QUIET_MODE) -> None:
-        """Use this column."""
-        super().__init__([column])
-        self.column = column
+    default_column = GreeProp.FEAT_QUIET_MODE
+
+    def __init__(self, column: GreeProp | None = None) -> None:
+        """Use this column, and the normal value for on."""
+        super().__init__(column)
         self._uses_fallback = False
 
     @property
