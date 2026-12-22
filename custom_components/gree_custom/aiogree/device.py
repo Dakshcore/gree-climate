@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
+from dataclasses import asdict
 import logging
 from typing import Any
 
@@ -273,7 +274,7 @@ class GreeDevice:
         The columns a device uses come from what it answers. The type is only
         used where the columns cannot tell: the mode numbers and turbo of a
         zone controller, the StTem of its ducted unit, which is always 0, and
-        which entities a sub-unit gets.
+        the facts in Kind.
         """
         name = self._state.info.get(InfoProp.DEVICE_NAME, "")
         if not self.is_sub_unit:
@@ -614,8 +615,8 @@ class GreeDevice:
     def requeue_failed_values(self) -> None:
         """Put the values of the last failed push back in pending.
 
-        A failed push drops its values from pending. The coordinator calls this
-        before it sends again to a new IP address. A value set since the
+        A failed push drops its values from pending. Call this before the
+        values are sent again to a new IP address. A value set since the
         failure is newer, so it stays.
         """
         self._state.restore_pending(self._failed_values)
@@ -662,6 +663,16 @@ class GreeDevice:
         }
 
         data["info"] = info
+        data["kind"] = asdict(self.kind)
+        # The features the unit answered. One that is not supported is not
+        # configured by the user, so it is not polled or written.
+        data["features"] = {
+            type(feature).__name__: {
+                "columns": [str(column) for column in feature.columns],
+                "supported": feature.supported(),
+            }
+            for feature in self._features
+        }
         data["state_info"] = dict(self._state.info)
         data["state"] = {str(k): v for k, v in self._state.raw.items()}
         data["state_pending"] = {str(k): v for k, v in self._state.pending.items()}

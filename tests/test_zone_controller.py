@@ -164,6 +164,8 @@ async def test_the_device_type_is_in_the_diagnostics(
     """The type helps when a user sends diagnostics."""
     assert ac_unit.gather_diagnostics()["info"]["device_type"] == "zone_controller"
     assert zone.gather_diagnostics()["info"]["device_type"] == "zone"
+    assert ac_unit.gather_diagnostics()["kind"]["drives_zones"] is True
+    assert zone.gather_diagnostics()["kind"]["has_climate"] is False
 
 
 @pytest.mark.parametrize(

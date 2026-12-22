@@ -31,7 +31,7 @@ class HumidityControl(Feature):
     The target humidity is kept per mode. Turning humidity control off sends
     Dwet 0, and a mode change turns it off, so target dry would always start
     at the lowest value. So the last target of Cool and of Dry is kept in
-    memory, until Home Assistant restarts.
+    memory, as long as this object lives.
     """
 
     modes = (OperationMode.cool, OperationMode.dry)
@@ -136,7 +136,7 @@ class HumidityControl(Feature):
     def write(self, mode: HumidityControlMode) -> None:
         """Write the mode and the target that goes with it."""
         # Sending the same mode again would reset Dwet to the lowest value and
-        # lose the target of the user. Restore Entities does this at each start.
+        # lose the target of the user. A caller that restores a state does this.
         if mode is self.value:
             return
 

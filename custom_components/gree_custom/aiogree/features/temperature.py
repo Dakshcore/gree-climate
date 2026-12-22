@@ -211,9 +211,9 @@ class TargetTemperature(Feature):
     def detects_half_degrees(self) -> bool:
         """Return True if the unit answered a column for half degrees at bind.
 
-        Unlike supports_half_degrees, this ignores the capabilities. The
-        options form uses it: with the option off, Add0.5 and Add0.1 are not
-        polled, and the user must still be able to turn the option on.
+        Unlike supports_half_degrees, this ignores the capabilities. With the
+        option off, Add0.5 and Add0.1 are not polled, and the user must still
+        be able to turn the option on.
         """
         return self.column is not None and (
             self.bit_column is not None

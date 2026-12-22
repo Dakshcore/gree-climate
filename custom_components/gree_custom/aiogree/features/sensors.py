@@ -64,8 +64,8 @@ def _room_has_offset(feature: Feature) -> bool | None:
     """Return the offset decision of the room sensor, or None if undecided.
 
     The room temperature is read first, so its resolver has seen the latest
-    value. Each sensor entity reads its own property, so the outdoor or a
-    coil value can be read before the room value in a poll.
+    value. Each sensor is read on its own, so the outdoor or a coil value can
+    be read before the room value in a poll.
     """
     room = feature.device.features.get(RoomTemperature)
     if room is None:
@@ -171,28 +171,20 @@ class CompressorFrequency(ColumnFeature):
     The column is kept when the unit answers it, also at 0: it is 0 while the
     compressor rests, so a 0 at bind does not prove that the unit has no
     frequency. Some units answer 0 at all times (issue 615). So the user turns
-    the frequency on as a feature, and a repair issue tells the user when the
-    frequency stays 0.
+    the frequency on as a feature, and `seen` tells whether it was ever above 0.
     """
 
-    default_column = GreeProp.SENSOR_COMPRESSOR_FREQUENCY
-
-    def __init__(self, column: GreeProp | None = None) -> None:
+    def __init__(self, column: GreeProp = GreeProp.SENSOR_COMPRESSOR_FREQUENCY) -> None:
         """Use this column."""
         super().__init__(column)
-        # True once the frequency was above 0. The coordinator uses it to
-        # raise a repair issue for a unit that always answers 0 (issue 615).
+        # True once the frequency was above 0. It tells a unit
+        # that always answers 0 apart (issue 615).
         self.seen = False
-
-    @property
-    def has_data(self) -> bool:
-        """Return True if the device answers the column."""
-        return self.state.supports(self.column)
 
     @property
     def value(self) -> int | None:
         """Return the frequency in Hz, or None without compressor data."""
-        if not self.has_data:
+        if not self.supported():
             return None
         return self.state.get(self.column)
 

@@ -31,7 +31,7 @@ class Feature:
     # mode. Ask in_its_modes() in mode.py.
     modes: ClassVar[tuple[OperationMode, ...] | None] = None
     # Features this one cannot work without. Their columns are polled with it,
-    # and the options form only offers it when the unit has them too.
+    # and it is only offered when the unit has them too.
     needs: ClassVar[tuple[type[Feature], ...]] = ()
 
     def __init__(self, columns: Sequence[GreeProp] = ()) -> None:
@@ -100,9 +100,9 @@ class Feature:
         return any(self.state.detects(column) for column in self._columns)
 
     def offered(self) -> bool:
-        """Return True if the options form offers this feature to the user.
+        """Return True if the unit has all this feature needs to be turned on.
 
-        This is detection too, so a feature the user turned off is still
+        This is detection too, so a feature outside the capabilities is still
         offered. It is stricter than answered(): the unit must answer every
         main column, and have the features this one needs.
         """
@@ -113,8 +113,8 @@ class Feature:
     def supported(self) -> bool:
         """Return True if the unit has this feature and the user configured it.
 
-        Only then are its columns polled and written (issue 633). The entities
-        and the rules that write a column of another feature ask this.
+        Only then are its columns polled and written (issue 633). A rule that
+        writes the columns of its feature asks this.
         """
         return any(self.state.supports(column) for column in self.main_columns)
 
@@ -211,16 +211,13 @@ class FeatureSet:
         return found if found is not None and found.supported() else None
 
     def offers(self, kind: type[Feature]) -> bool:
-        """Return True if the options form offers this feature, see Feature.offered."""
+        """Return True if this feature can be turned on, see Feature.offered."""
         found = self.get(kind)
         return found is not None and found.offered()
 
     @property
     def fan_and_target_ignored(self) -> bool:
-        """Return True while energy saving or smart heat is on.
-
-        The unit then ignores the fan speed, turbo, quiet and the target.
-        """
+        """Return True while any feature has overrides_fan_and_target."""
         return any(feature.overrides_fan_and_target for feature in self._features)
 
     def __getitem__(self, kind: type[F]) -> F:

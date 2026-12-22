@@ -14,18 +14,16 @@ _LOGGER = logging.getLogger(__name__)
 class Fan(ColumnFeature):
     """The fan speed."""
 
-    default_column = GreeProp.FAN_SPEED
-
     def __init__(
         self,
-        column: GreeProp | None = None,
+        column: GreeProp = GreeProp.FAN_SPEED,
         *,
         turbo_value: int | None = None,
     ) -> None:
         """Set up the fan speed.
 
         Args:
-            column: The fan speed column. None means the default column.
+            column: The fan speed column.
             turbo_value: The raw value that means turbo, on a kind that has
                 turbo as a fan speed. It reads as High here; Turbo reports it.
 
@@ -59,12 +57,11 @@ class Turbo(ColumnFeature):
     speed column, and leaving turbo goes back to the highest normal speed.
     """
 
-    default_column = GreeProp.FEAT_TURBO_MODE
     modes = (OperationMode.cool, OperationMode.heat)
 
     def __init__(
         self,
-        column: GreeProp | None = None,
+        column: GreeProp = GreeProp.FEAT_TURBO_MODE,
         *,
         fan_speed_value: int | None = None,
         off_outside_modes: bool = False,
@@ -73,7 +70,7 @@ class Turbo(ColumnFeature):
 
         Args:
             column: The turbo column, or the fan speed column when turbo is a
-                fan speed. None means the turbo column.
+                fan speed.
             fan_speed_value: The fan speed that is turbo. None means the
                 column is an on/off turbo column.
             off_outside_modes: True when a change to a mode without turbo
@@ -92,7 +89,7 @@ class Turbo(ColumnFeature):
     @property
     def value(self) -> bool:
         """Return True if turbo is on."""
-        if self.fan_speed_value is not None:
+        if self.is_fan_speed:
             return self.state.get(self.column) == self.fan_speed_value
         return self.state.get_bool(self.column)
 
@@ -156,9 +153,7 @@ class Quiet(ColumnFeature):
     only, so each start tries again.
     """
 
-    default_column = GreeProp.FEAT_QUIET_MODE
-
-    def __init__(self, column: GreeProp | None = None) -> None:
+    def __init__(self, column: GreeProp = GreeProp.FEAT_QUIET_MODE) -> None:
         """Use this column, and the normal value for on."""
         super().__init__(column)
         self._uses_fallback = False

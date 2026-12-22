@@ -50,12 +50,12 @@ class Kind:
     """The facts about a kind of unit that do not depend on what a unit answers.
 
     A feature is dropped when a unit does not answer its columns. A fact here
-    is never dropped, so it is safe to decide on which entities a unit gets.
+    is never dropped, so it is safe to decide on what a unit is.
     """
 
     # False for a zone of a zone controller. It follows the mode of the ducted
-    # unit, so it has no climate entity but a switch for its damper and a
-    # number for its target temperature.
+    # unit, so it is no climate device of its own: it only has a damper and a
+    # target temperature.
     has_climate: bool = True
     # True for the ducted unit of a zone controller: its mode is the mode of
     # all its zones, and its setpoint memory sets their targets.
@@ -70,8 +70,12 @@ KINDS: Mapping[DeviceType, Kind] = {
 }
 
 
-def _own_settings(kind: DeviceType) -> list[Feature]:
-    """Return the features that this kind of unit sets up in its own way."""
+def _zone_system_features(kind: DeviceType) -> list[Feature]:
+    """Return the features that the units of a zone system set up in their own way.
+
+    Those are the ducted unit of a zone controller and its zones. For every
+    other kind the list is empty.
+    """
     if kind not in (DeviceType.ZONE_CONTROLLER, DeviceType.ZONE):
         return []
 
@@ -109,7 +113,7 @@ def _own_settings(kind: DeviceType) -> list[Feature]:
 
 def features_for(kind: DeviceType) -> list[Feature]:
     """Return a new list of the features of this kind of unit."""
-    own = {type(feature): feature for feature in _own_settings(kind)}
+    own = {type(feature): feature for feature in _zone_system_features(kind)}
     return [
         own.get(type(feature), feature)
         for feature in (
@@ -124,16 +128,6 @@ def features_for(kind: DeviceType) -> list[Feature]:
             Turbo(),
             Quiet(),
             Beeper(),
-            # The sensors. Their order is the order of the prune.
-            RoomTemperature(),
-            OutdoorTemperature(),
-            Humidity(),
-            Fault(),
-            CompressorFrequency(),
-            CompressorTemperature(),
-            IndoorCoilTemperature(),
-            OutdoorCoilTemperature(),
-            EnergyTotal(),
             TargetTemperature(),
             TemperatureUnit(),
             Light(),
@@ -145,5 +139,15 @@ def features_for(kind: DeviceType) -> list[Feature]:
             AntiDirectBlow(),
             VerticalSwing(),
             HorizontalSwing(),
+            # The sensors. They have no rules.
+            RoomTemperature(),
+            OutdoorTemperature(),
+            Humidity(),
+            Fault(),
+            CompressorFrequency(),
+            CompressorTemperature(),
+            IndoorCoilTemperature(),
+            OutdoorCoilTemperature(),
+            EnergyTotal(),
         )
     ]

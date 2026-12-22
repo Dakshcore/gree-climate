@@ -206,6 +206,19 @@ async def test_supported_needs_the_answer_and_the_configuration(
     assert features.supported(XFan) is features[XFan]
 
 
+async def test_diagnostics_show_the_kind_and_the_features(
+    unit: FakeGreeDevice,
+) -> None:
+    """They tell what the unit has, and what the user did not configure."""
+    capabilities = [p for p in GreeProp if p is not GreeProp.FEAT_HEALTH]
+    data = (await bound(unit, capabilities=capabilities)).gather_diagnostics()
+
+    assert data["kind"] == {"has_climate": True, "drives_zones": False}
+    assert data["features"]["Power"] == {"columns": ["Pow"], "supported": True}
+    assert data["features"]["Health"]["supported"] is False
+    assert "FreshAir" not in data["features"]
+
+
 async def test_the_light_sensor_is_only_offered_with_a_display() -> None:
     """The sensor only works while the display is on."""
     fake = FakeGreeDevice(unsupported_props={GreeProp.FEAT_LIGHT.value})

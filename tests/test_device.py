@@ -676,7 +676,7 @@ async def test_a_unit_without_compressor_columns_has_no_compressor_data(
         for prop in COMPRESSOR_PROPS:
             assert not device.state.supports(prop)
             assert prop not in device._state.polled_properties  # noqa: SLF001
-        assert not read(device, CompressorFrequency, "has_data")
+        assert device.features.supported(CompressorFrequency) is None
         assert read(device, CompressorFrequency) is None
         assert read(device, CompressorFrequency, "running") is None
         assert read(device, CompressorTemperature) is None
@@ -730,7 +730,7 @@ async def test_a_running_compressor_is_reported(unit: FakeGreeDevice) -> None:
     try:
         for prop in COMPRESSOR_PROPS:
             assert device.state.supports(prop)
-        assert device.features[CompressorFrequency].has_data
+        assert device.features[CompressorFrequency].supported()
         assert device.features[CompressorFrequency].value == 58
         assert device.features[CompressorFrequency].running is True
         assert device.features[CompressorTemperature].value == 75
@@ -759,7 +759,7 @@ async def test_a_stopped_compressor_at_bind_keeps_its_frequency(
     device, transport = await bind(unit)
 
     try:
-        assert device.features[CompressorFrequency].has_data
+        assert device.features[CompressorFrequency].supported()
         assert device.features[CompressorFrequency].value == 0
         assert not device.features[CompressorFrequency].seen
         assert device.features[CompressorFrequency].running is False
@@ -800,7 +800,7 @@ async def test_a_frequency_that_stays_zero_reads_as_stopped(
     device, transport = await bind(unit)
 
     try:
-        assert device.features[CompressorFrequency].has_data
+        assert device.features[CompressorFrequency].supported()
         assert device.features[CompressorFrequency].value == 0
         assert device.features[CompressorFrequency].running is False
 
@@ -827,7 +827,7 @@ async def test_a_zero_frequency_without_a_temperature_is_kept(
     device, transport = await bind(unit)
 
     try:
-        assert device.features[CompressorFrequency].has_data
+        assert device.features[CompressorFrequency].supported()
         assert not device.state.supports(GreeProp.SENSOR_COMPRESSOR_TEMPERATURE)
         assert device.features[CompressorFrequency].running is False
     finally:

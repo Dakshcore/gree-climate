@@ -1,5 +1,6 @@
 """Power and the beeper."""
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Self, override
 
 from ..api import GreeProp
@@ -21,6 +22,13 @@ def is_on(device: GreeDevice) -> bool:
     return power is not None and power.value
 
 
+# The beeper columns, each with the value that makes the unit beep.
+BEEPER_ON_VALUES: Mapping[GreeProp, int] = {
+    GreeProp.BEEPER: 0,
+    GreeProp.BEEPER_NEW: 1,
+}
+
+
 class Beeper(Feature):
     """The beep on every command. Only written, never read.
 
@@ -31,15 +39,10 @@ class Beeper(Feature):
     command that holds these columns (issue 633).
     """
 
-    def __init__(
-        self,
-        off_column: GreeProp = GreeProp.BEEPER,
-        on_column: GreeProp = GreeProp.BEEPER_NEW,
-    ) -> None:
-        """Use these columns: one is 0 to beep, the newer one is 1 to beep."""
-        super().__init__([off_column, on_column])
-        self.off_column = off_column
-        self.on_column = on_column
+    def __init__(self, on_values: Mapping[GreeProp, int] = BEEPER_ON_VALUES) -> None:
+        """Use these on/off columns, each with the value (0 or 1) that means beep."""
+        super().__init__(tuple(on_values))
+        self.on_values = on_values
         self._on = False
 
     @override
@@ -59,7 +62,6 @@ class Beeper(Feature):
 
     def write(self) -> None:
         """Put the setting in the pending values of the next command."""
-        if self.state.supports(self.off_column):
-            self.state.set(self.off_column, 0 if self._on else 1)
-        if self.state.supports(self.on_column):
-            self.state.set(self.on_column, 1 if self._on else 0)
+        for column, on_value in self.on_values.items():
+            if self.state.supports(column):
+                self.state.set(column, on_value if self._on else 1 - on_value)

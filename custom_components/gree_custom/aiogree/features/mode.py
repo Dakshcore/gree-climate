@@ -19,11 +19,9 @@ class Mode(ColumnFeature):
     tables that differ.
     """
 
-    default_column = GreeProp.OP_MODE
-
     def __init__(
         self,
-        column: GreeProp | None = None,
+        column: GreeProp = GreeProp.OP_MODE,
         *,
         read_table: Mapping[int, OperationMode] | None = None,
         write_table: Mapping[OperationMode, int] | None = None,
@@ -31,7 +29,7 @@ class Mode(ColumnFeature):
         """Set up the mode.
 
         Args:
-            column: The mode column. None means the default column.
+            column: The mode column.
             read_table: Raw value to mode. A raw value that is not in it
                 reads as Auto. None means the raw value is the mode.
             write_table: Mode to raw value. None means the mode is the raw
