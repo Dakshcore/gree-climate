@@ -140,18 +140,20 @@ A device polls and writes only the props that its configured features and climat
 
 What a unit can do lives in feature components, in `aiogree/features/`. `device.py` keeps only the core.
 
-- A feature (`Feature`) is one thing a unit can do or report: power, the mode, the fan speed, turbo, a sensor. It owns its columns, how it reads and writes them, and its rules. The columns are constructor settings, and every feature can be made without them, with its default columns. Most features are one column: they extend `ColumnFeature`, or `OnOffFeature` for a plain on/off column, and only name their `default_column`.
+- A feature (`Feature`) is one thing a unit can do or report: power, the mode, the fan speed, turbo, a sensor. It owns its columns, how it reads and writes them, and its rules. The columns are constructor settings, and every feature can be made without them, with its default columns. A feature has one type of value, as in `Feature[OperationMode]`, and `value` returns it, or None when the unit lacks the feature or the user did not configure it. `aiogree` never makes up a value: the caller decides what None means.
+- A feature the user can set extends `WritableFeature`. `check()` refuses a value the unit cannot take now, `write()` puts the columns in the next command, and `set()` does both and applies the rules below. The sensors are read-only.
+- Most features are one column. They extend `ColumnFeature`, `WritableColumnFeature`, or `OnOffFeature` for an on/off column. A feature without its own constructor names its column in `default_column`; the others show it as the default of the argument.
 - The operation modes in which a feature works are in its `modes`, and `in_its_modes()` in `mode.py` checks them. The check of a feature uses it to refuse a write, and the entity uses it for its availability. So do not repeat these modes in an entity.
 - A kind of unit (a standalone unit, a VRF unit, the ducted unit of a zone controller, a zone) is not a subclass of the device. `features_for()` in `kinds.py` gives every kind the same features in the same order, and a kind only names the ones it sets up in its own way. The units of a zone controller have their own mode tables, and turbo as fan speed 6.
 - A fact about a kind that does not depend on what the unit answers is in `Kind`, and `device.kind` returns it: a zone has no climate entity (`has_climate`), and the ducted unit sets the mode of all its zones (`drives_zones`). Do not use a feature to find the kind of a unit: a feature is dropped when the unit does not answer its columns.
 - The bind builds the list again only when it finds another kind than before. Until the first bind a device is a standalone unit. `adopt()` lets a feature take over a user option that was set before that bind: the beeper setting and the half degree option.
 - After the bind, `device.features` keeps the features whose columns the unit answered. An empty status never gets that far, because the prune raises.
 
-There are three questions about a feature, and each has one call:
+`features.value(X)` reads a feature, and `features.set(X, value)` sets it as a user write. Neither needs a check first: `value()` returns None and `set()` returns False when there is nothing to read or set. For the other cases there are three questions about a feature, and each has one call:
 
 | Question | Call | Used by |
 |---|---|---|
-| Does the unit have it? | `features.get(X)`, or None. `features[X]` raises `GreeFeatureUnavailable`, a `GreeError` | Reading a value, rules |
+| Does the unit have it? | `features.get(X)`, or None. `features[X]` raises `GreeFeatureUnavailable`, a `GreeError` | Another property of a feature, such as `TargetTemperature.step` |
 | Does the unit have it, and did the user configure it? | `features.supported(X)`, or None (issue 633) | Creating entities, a rule that writes its own column |
 | Can the user turn it on? | `features.offers(X)` | The options form |
 
@@ -161,17 +163,17 @@ The code outside `aiogree` asks for a feature and never for a column:
 
 - Every entity description names its `feature`. `supported_descriptions()` creates the entity only when the unit supports that feature, and the entity is unavailable when the feature is gone.
 - `FEATURE_CLASSES` in `const.py` names the feature behind each option of the features field. The poll list is made from the same classes, before the bind. So a kind of unit must keep the default columns of these features, and a test checks that.
-- A value with a default for a unit without the feature has one reader, next to its feature: `operation_mode()` (Auto), `temperature_unit()` (Celsius), `target_temperature()` (None) and `is_on()` (off).
+- `aiogree` does not know Home Assistant, so a default for a missing value is chosen here. A missing mode, fan speed or swing shows as Auto or default, and `temperature_unit()` in `helpers.py` gives Celsius.
 
 The core keeps the Quiet fallback in its push code. It tells `Quiet` with `use_fallback()` when the unit took the fallback value.
 
 ### Rules between features
 
-A user write is `set()` of a feature. It passes itself on with `tell_others()`, which calls `on_user_write(source, value)` on every other feature, in the order of the kind list. A rule writes only the own columns of its feature, through `write()`, which tells nobody. So only a user write is passed on. `FeatureSet.tell_others()` also refuses a second round while one runs.
+A user write is `set()` of a feature. It writes its own columns, and then `FeatureSet.tell_others()` calls `on_user_write(source)` on every other feature, in the order of the kind list. The source already has its new value, so a rule reads `source.value`. A rule writes only the own columns of its feature, through `write()`, which tells nobody. So only a user write is passed on. A rule turns its feature off with `turn_off_for()`, which logs what caused it. `FeatureSet.tell_others()` also refuses a second round while one runs.
 
-A push sends the mode and the temperature first, and power and the beeper last. The other values go in the order they were written, so each `set()` keeps the order the old setters had. `test_kind_pins.py` pins it.
+A push sends the mode and the temperature first, and power and the beeper last. The other values go in the order they were written. The order matters, because a unit may handle a command column by column. So at the end `set()` moves its own columns behind the ones of the features it turned off, with `DeviceState.send_last()`. Quiet is the one exception. `test_kind_pins.py` pins it.
 
-| User write | Rules, in order |
+| User write | Rules, in order, then its own columns |
 |---|---|
 | Mode | Humidity control off, energy saving off outside Cool, smart heat off outside Heat, turbo off outside Cool and Heat on a zone controller. Then `Mod`. |
 | Fan speed other than Auto | Energy saving off, smart heat off. Then `WdSpd`. |

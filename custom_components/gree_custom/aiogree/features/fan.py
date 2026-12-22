@@ -1,18 +1,18 @@
 """The fan speed, turbo and quiet."""
 
 import logging
-from typing import override
+from typing import Any, override
 
 from ..api import QUIET_ON, QUIET_ON_FALLBACK, FanSpeed, GreeProp, OperationMode
 from ..errors import GreeTurboUnavailable
-from .base import ColumnFeature, Feature
+from .base import Feature, OnOffFeature, WritableColumnFeature
 from .mode import Mode, in_its_modes
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class Fan(ColumnFeature):
-    """The fan speed."""
+class Fan(WritableColumnFeature[FanSpeed]):
+    """The fan speed. A speed other than Auto ends energy saving and smart heat."""
 
     def __init__(
         self,
@@ -32,24 +32,16 @@ class Fan(ColumnFeature):
         self.turbo_value = turbo_value
 
     @property
-    def value(self) -> FanSpeed:
+    @override
+    def value(self) -> FanSpeed | None:
         """Return the current fan speed."""
-        raw = self.state.get(self.column) or FanSpeed.auto.value
-        if self.turbo_value is not None and raw == self.turbo_value:
-            return FanSpeed.high
-        return FanSpeed(raw)
-
-    def set(self, speed: FanSpeed) -> None:
-        """Set the fan speed, as a user write.
-
-        A speed other than Auto turns energy saving and smart heat off, see
-        their rules.
-        """
-        self.tell_others(speed)
-        self.state.set(self.column, speed)
+        raw = self.read(self.column)
+        if raw is None:
+            return None
+        return FanSpeed.high if raw == self.turbo_value else FanSpeed(raw)
 
 
-class Turbo(ColumnFeature):
+class Turbo(OnOffFeature):
     """Turbo: the fan at its highest speed. Only in Cool and Heat.
 
     Most units have their own column for it. The units of a zone controller
@@ -87,12 +79,15 @@ class Turbo(ColumnFeature):
         return self.fan_speed_value is not None
 
     @property
-    def value(self) -> bool:
+    @override
+    def value(self) -> bool | None:
         """Return True if turbo is on."""
-        if self.is_fan_speed:
-            return self.state.get(self.column) == self.fan_speed_value
-        return self.state.get_bool(self.column)
+        if not self.is_fan_speed:
+            return super().value
+        raw = self.read(self.column)
+        return None if raw is None else raw == self.fan_speed_value
 
+    @override
     def check(self, value: bool) -> None:
         """Refuse to turn turbo on outside its modes. Turning it off is always allowed."""
         if value and not in_its_modes(self):
@@ -100,15 +95,14 @@ class Turbo(ColumnFeature):
                 "Turbo mode is only available under Cool or Heat modes"
             )
 
+    @override
     def set(self, value: bool) -> None:
         """Set turbo, as a user write.
 
         Turbo on turns Quiet off, as in the Gree app. The unit ignores turbo
         while energy saving or smart heat is on.
         """
-        self.check(value)
-        self.tell_others(value)
-        self.write(value)
+        super().set(value)
         if (
             not self.is_fan_speed
             and value
@@ -120,20 +114,21 @@ class Turbo(ColumnFeature):
             )
 
     @override
-    def on_user_write(self, source: Feature, value: object) -> None:
+    def on_user_write(self, source: Feature[Any]) -> None:
         """Quiet on turns turbo off. On some kinds a mode without turbo does too."""
         if isinstance(source, Quiet):
             # Only for a unit that has turbo, so no unknown column is sent.
-            if value and self.supported():
-                self.write(False)
+            if source.value and self.supported():
+                self.turn_off_for(source, False)
         elif isinstance(source, Mode):
-            if self.off_outside_modes and self.value and value not in self.modes:
-                self.write(False)
+            if self.off_outside_modes and self.value and not in_its_modes(self):
+                self.turn_off_for(source, False)
 
+    @override
     def write(self, value: bool) -> None:
         """Write the turbo column, or the fan speed when turbo is a fan speed."""
         if self.fan_speed_value is None:
-            self.state.set_bool(self.column, value)
+            super().write(value)
             return
 
         if value:
@@ -142,7 +137,7 @@ class Turbo(ColumnFeature):
             self.state.set(self.column, FanSpeed.high)
 
 
-class Quiet(ColumnFeature):
+class Quiet(OnOffFeature):
     """Quiet: the fan at its most quiet speed.
 
     The Gree app sends 2, not 1, to turn it on. On some units Quiet 1 does not
@@ -167,19 +162,17 @@ class Quiet(ColumnFeature):
         """Turn quiet on with the fallback value from now on."""
         self._uses_fallback = True
 
-    @property
-    def value(self) -> bool:
-        """Return True if quiet is on. Any value other than 0 means on: units report 1 or 2."""
-        return self.state.get_bool(self.column)
-
+    @override
     def set(self, value: bool) -> None:
         """Set quiet, as a user write.
 
-        Quiet on turns turbo off, as in the Gree app, after quiet is written.
-        The unit ignores quiet while energy saving or smart heat is on.
+        Quiet on turns turbo off, as in the Gree app. Unlike the other
+        features, quiet stays before turbo in the command. The unit ignores
+        quiet while energy saving or smart heat is on.
         """
+        self.check(value)
         self.write(value)
-        self.tell_others(value)
+        self.device.features.tell_others(self)
         if value and self.device.features.fan_and_target_ignored:
             _LOGGER.info(
                 "[%s] Quiet mode set, but being ignored while smart heat or energy saving modes are enabled",
@@ -187,11 +180,12 @@ class Quiet(ColumnFeature):
             )
 
     @override
-    def on_user_write(self, source: Feature, value: object) -> None:
+    def on_user_write(self, source: Feature[Any]) -> None:
         """Turbo on turns quiet off, only on a unit that has quiet."""
-        if isinstance(source, Turbo) and value and self.supported():
-            self.write(False)
+        if isinstance(source, Turbo) and source.value and self.supported():
+            self.turn_off_for(source, False)
 
+    @override
     def write(self, value: bool) -> None:
         """Write the quiet column."""
         self.state.set(self.column, self.value_when_on if value else 0)

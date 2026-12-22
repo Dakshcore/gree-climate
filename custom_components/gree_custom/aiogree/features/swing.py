@@ -1,40 +1,32 @@
 """The swing of the vertical and the horizontal air blades."""
 
+from typing import override
+
 from ..api import GreeProp, HorizontalSwingMode, VerticalSwingMode
-from .base import ColumnFeature
+from .base import WritableColumnFeature
 
 
-class VerticalSwing(ColumnFeature):
+class VerticalSwing(WritableColumnFeature[VerticalSwingMode]):
     """The swing mode of the vertical air blades."""
 
     default_column = GreeProp.SWING_VERTICAL
 
     @property
-    def value(self) -> VerticalSwingMode:
+    @override
+    def value(self) -> VerticalSwingMode | None:
         """Return the current vertical swing setting."""
-        return VerticalSwingMode(
-            self.state.get(self.column) or VerticalSwingMode.default.value
-        )
-
-    def set(self, swing_mode: VerticalSwingMode) -> None:
-        """Set the vertical swing mode."""
-        self.tell_others(swing_mode)
-        self.state.set(self.column, swing_mode)
+        raw = self.read(self.column)
+        return None if raw is None else VerticalSwingMode(raw)
 
 
-class HorizontalSwing(ColumnFeature):
+class HorizontalSwing(WritableColumnFeature[HorizontalSwingMode]):
     """The swing mode of the horizontal air blades, on a few units."""
 
     default_column = GreeProp.SWING_HORIZONTAL
 
     @property
-    def value(self) -> HorizontalSwingMode:
+    @override
+    def value(self) -> HorizontalSwingMode | None:
         """Return the current horizontal swing setting."""
-        return HorizontalSwingMode(
-            self.state.get(self.column) or HorizontalSwingMode.default.value
-        )
-
-    def set(self, swing_mode: HorizontalSwingMode) -> None:
-        """Set the horizontal swing mode."""
-        self.tell_others(swing_mode)
-        self.state.set(self.column, swing_mode)
+        raw = self.read(self.column)
+        return None if raw is None else HorizontalSwingMode(raw)

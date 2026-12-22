@@ -1,5 +1,7 @@
 """Constants for the Gree integration."""
 
+from typing import Any
+
 from homeassistant.components.climate import HVACMode  # pyright: ignore[reportPrivateImportUsage]
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_TOKEN, UnitOfTemperature
 
@@ -180,7 +182,7 @@ OPT_IN_FEATURES: list[str] = [GATTR_FEAT_AUXILIARY_HEAT, GATTR_COMPRESSOR_RUNNIN
 
 # The sensors. They are shown on what the unit answers, so their columns are
 # polled whatever features the user configures.
-SENSOR_CLASSES: tuple[type[Feature], ...] = (
+SENSOR_CLASSES: tuple[type[Feature[Any]], ...] = (
     RoomTemperature,
     OutdoorTemperature,
     Humidity,
@@ -195,7 +197,7 @@ SENSOR_CLASSES: tuple[type[Feature], ...] = (
 # The feature component behind each feature the user can configure. The options
 # form offers the ones the unit has, in this order. The poll list is made from
 # their columns.
-FEATURE_CLASSES: dict[str, type[Feature]] = {
+FEATURE_CLASSES: dict[str, type[Feature[Any]]] = {
     GATTR_BEEPER: Beeper,
     GATTR_FEAT_FRESH_AIR: FreshAir,
     GATTR_FEAT_XFAN: XFan,

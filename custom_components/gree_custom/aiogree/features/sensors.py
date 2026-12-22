@@ -40,7 +40,7 @@ IMPLAUSIBLE_TEMSEN_RAW_BELOW = 20
 OFFSET_ENVTEM_RAW_FROM = 40
 
 
-class _GroupSensor(Feature):
+class _GroupSensor(Feature[int]):
     """A sensor that keeps one of its columns at bind."""
 
     def __init__(self, columns: tuple[GreeProp, ...]) -> None:
@@ -55,12 +55,10 @@ class _GroupSensor(Feature):
         self.column = self.state.invalidate_missing_property_group(list(self.columns))
 
     def _raw(self) -> int | None:
-        if self.column is None:
-            return None
-        return self.state.get(self.column)
+        return None if self.column is None else self.read(self.column)
 
 
-def _room_has_offset(feature: Feature) -> bool | None:
+def _room_has_offset(feature: Feature[Any]) -> bool | None:
     """Return the offset decision of the room sensor, or None if undecided.
 
     The room temperature is read first, so its resolver has seen the latest
@@ -103,6 +101,7 @@ class RoomTemperature(_GroupSensor):
         super().prune()
 
     @property
+    @override
     def value(self) -> int | None:
         """Return the room temperature if available."""
         raw_c = self._raw()
@@ -127,6 +126,7 @@ class OutdoorTemperature(_GroupSensor):
         )
 
     @property
+    @override
     def value(self) -> int | None:
         """Return the outside temperature if available."""
         raw_c = self._raw()
@@ -149,23 +149,26 @@ class Humidity(_GroupSensor):
         super().__init__(columns)
 
     @property
+    @override
     def value(self) -> int | None:
         """Return the humidity if available."""
         return self._raw()
 
 
-class Fault(ColumnFeature):
+class Fault(ColumnFeature[bool]):
     """The error display of the unit: 0 means no error."""
 
     default_column = GreeProp.SENSOR_FAULT
 
     @property
-    def value(self) -> bool:
+    @override
+    def value(self) -> bool | None:
         """Return True if the unit reports an error."""
-        return self.state.get_bool(self.column)
+        raw = self.read(self.column)
+        return None if raw is None else bool(raw)
 
 
-class CompressorFrequency(ColumnFeature):
+class CompressorFrequency(ColumnFeature[int]):
     """The compressor frequency in Hz, 0 while the compressor rests.
 
     The column is kept when the unit answers it, also at 0: it is 0 while the
@@ -182,11 +185,10 @@ class CompressorFrequency(ColumnFeature):
         self.seen = False
 
     @property
+    @override
     def value(self) -> int | None:
         """Return the frequency in Hz, or None without compressor data."""
-        if not self.supported():
-            return None
-        return self.state.get(self.column)
+        return self.read(self.column)
 
     @property
     def running(self) -> bool | None:
@@ -207,7 +209,7 @@ class CompressorFrequency(ColumnFeature):
             self.seen = True
 
 
-class _TelemetryTemperature(ColumnFeature):
+class _TelemetryTemperature(ColumnFeature[int]):
     """A compressor or coil temperature in Celsius, kept only when it is not 0."""
 
     # The plausible range of the sensor in Celsius
@@ -227,11 +229,10 @@ class _TelemetryTemperature(ColumnFeature):
         self.state.invalidate_missing_property_group([self.column])
 
     @property
+    @override
     def value(self) -> int | None:
         """Return the temperature if available."""
-        if not self.state.supports(self.column):
-            return None
-        raw_c = self.state.get(self.column)
+        raw_c = self.read(self.column)
         if raw_c is None:
             return None
         return int(self.resolver.evaluate(raw_c, assume_offset=_room_has_offset(self)))
@@ -258,7 +259,7 @@ class OutdoorCoilTemperature(_TelemetryTemperature):
     window_c = (-35.0, 70.0)
 
 
-class EnergyTotal(Feature):
+class EnergyTotal(Feature[float]):
     """The cumulative energy use, in kWh."""
 
     def __init__(
@@ -298,11 +299,10 @@ class EnergyTotal(Feature):
                 state.remove(self.enabled_column)
 
     @property
+    @override
     def value(self) -> float | None:
         """Return the total in kWh if available."""
-        if not self.state.supports(self.total_column):
-            return None
-        raw = self.state.get(self.total_column)
+        raw = self.read(self.total_column)
         if raw is None or raw < 0:
             return None
         return round(raw * ENERGY_SCALE, 1)

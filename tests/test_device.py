@@ -1499,7 +1499,7 @@ async def test_a_fan_speed_other_than_auto_switches_energy_saving_off(
     bound.features[Fan].set(FanSpeed.high)
 
     assert bound.features[EnergySaving].value is False
-    assert any("Energy saving mode disabled" in line for line in gree_logs.messages())
+    assert any("EnergySaving turned off" in line for line in gree_logs.messages())
 
 
 async def test_humidity_control_needs_cool_or_dry(bound: GreeDevice) -> None:
@@ -1589,7 +1589,7 @@ async def test_a_mode_change_switches_humidity_control_off(
     bound.features[Mode].set(OperationMode.heat)
 
     assert bound.features[HumidityControl].value is HumidityControlMode.disabled
-    assert any("Humidity control disabled" in line for line in gree_logs.messages())
+    assert any("HumidityControl turned off" in line for line in gree_logs.messages())
 
 
 async def test_the_plain_feature_switches(bound: GreeDevice) -> None:

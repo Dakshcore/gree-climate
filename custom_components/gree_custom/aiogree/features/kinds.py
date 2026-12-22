@@ -15,6 +15,7 @@ docs/architecture.md, section Feature components.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from ..api import (
     ZONE_CONTROLLER_FAN_TURBO,
@@ -70,7 +71,7 @@ KINDS: Mapping[DeviceType, Kind] = {
 }
 
 
-def _zone_system_features(kind: DeviceType) -> list[Feature]:
+def _zone_system_features(kind: DeviceType) -> list[Feature[Any]]:
     """Return the features that the units of a zone system set up in their own way.
 
     Those are the ducted unit of a zone controller and its zones. For every
@@ -79,7 +80,7 @@ def _zone_system_features(kind: DeviceType) -> list[Feature]:
     if kind not in (DeviceType.ZONE_CONTROLLER, DeviceType.ZONE):
         return []
 
-    own: list[Feature] = [
+    own: list[Feature[Any]] = [
         # The units of a zone controller number their modes in their own way
         Mode(
             read_table=ZONE_CONTROLLER_MODES,
@@ -111,7 +112,7 @@ def _zone_system_features(kind: DeviceType) -> list[Feature]:
     ]
 
 
-def features_for(kind: DeviceType) -> list[Feature]:
+def features_for(kind: DeviceType) -> list[Feature[Any]]:
     """Return a new list of the features of this kind of unit."""
     own = {type(feature): feature for feature in _zone_system_features(kind)}
     return [

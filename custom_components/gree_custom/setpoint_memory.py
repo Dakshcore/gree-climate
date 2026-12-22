@@ -14,14 +14,11 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .aiogree.api import OperationMode, TemperatureUnits
 from .aiogree.device import GreeDevice
-from .aiogree.features.mode import operation_mode
-from .aiogree.features.power import is_on
-from .aiogree.features.temperature import (
-    TargetTemperature,
-    target_temperature,
-    temperature_unit,
-)
+from .aiogree.features.mode import Mode
+from .aiogree.features.power import Power
+from .aiogree.features.temperature import TargetTemperature
 from .const import UNITS_GREE_TO_HA
+from .helpers import temperature_unit
 
 # {device MAC: {mode name: {"temperature": 20.5, "unit": "C"}}}
 type SetpointMemoryData = dict[str, dict[str, dict[str, Any]]]
@@ -69,10 +66,12 @@ class SetpointMemory:
         and its target in one reply, so a read in the middle of a mode change on
         the panel is not stored under the wrong mode.
         """
-        mode = operation_mode(device)
+        mode = device.features.value(Mode)
+        if mode is None:
+            return
         last_mode = self._last_mode.get(device.mac_address)
         self._last_mode[device.mac_address] = mode
-        temperature = target_temperature(device)
+        temperature = device.features.value(TargetTemperature)
         if (
             mode is not last_mode
             or temperature is None
@@ -83,7 +82,7 @@ class SetpointMemory:
             or device.has_held_values
             # An off unit keeps a mode and a target that are not in use. A
             # zone's Pow is its damper, so a closed zone still counts.
-            or (device.kind.has_climate and not is_on(device))
+            or (device.kind.has_climate and not device.features.value(Power))
         ):
             return
 
@@ -123,12 +122,10 @@ class SetpointMemory:
                 if unit is TemperatureUnits.F
                 else round(temperature * 2) / 2
             )
-        target = device.features.get(TargetTemperature)
-        if target is None or temperature == target.value:
+        if temperature == device.features.value(TargetTemperature):
             return False
 
-        target.set(temperature)
-        return True
+        return device.features.set(TargetTemperature, temperature)
 
 
 def _copy(data: SetpointMemoryData) -> SetpointMemoryData:

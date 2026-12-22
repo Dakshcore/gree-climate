@@ -87,7 +87,7 @@ and says what to report.
 | `test_discovery_merge.py` | Cloud discovery and merging it with the local list |
 | `test_cloud_api.py` | Login, homes, devices, duplicates, firmware info |
 | `test_kind_pins.py` | What each kind of unit polls and sends, recorded before the feature components: the ordered poll columns of a standalone unit (with and without Quiet configured), a VRF unit, the ducted unit and a zone, and the commands one user action sends in wire order, with what the device reads after it. Every device call goes through `act()` and `snapshot()` |
-| `test_features.py` | The feature components: lookup with `get()` and `[]`, `supported()` and `offers()`, the filter after the bind, the shared readers, the same feature order for every kind, the facts of each kind, the modes of each feature, the default columns every kind keeps, and the guard of `on_user_write` |
+| `test_features.py` | The feature components: lookup with `get()` and `[]`, `supported()` and `offers()`, the filter after the bind, `value()` and `set()` of a missing feature, the order of the columns after a rule, the log of a feature that is turned off, the same feature order for every kind, the facts of each kind, the modes of each feature, the default columns every kind keeps, and the guard of `on_user_write` |
 | `test_device_capabilities.py` | `device_capabilities()`: which columns are polled and written for the features and climate options the user chose |
 | `test_half_degrees.py` | Half degrees Celsius and the temperature unit: which columns are written and read for each combination a unit answers |
 | `test_select.py` | The options and the state of the Humidity Control select per operation mode |

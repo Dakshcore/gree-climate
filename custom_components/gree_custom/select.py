@@ -21,7 +21,7 @@ from .aiogree.errors import (
 from .aiogree.features.comfort import AuxiliaryHeat
 from .aiogree.features.humidity import HumidityControl
 from .aiogree.features.mode import in_its_modes
-from .aiogree.features.temperature import TemperatureUnit, temperature_unit
+from .aiogree.features.temperature import TemperatureUnit
 from .const import (
     DOMAIN,
     GATTR_FEAT_AUXILIARY_HEAT,
@@ -30,6 +30,7 @@ from .const import (
 )
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
+from .helpers import temperature_unit
 from .platform_helpers import supported_descriptions
 
 _LOGGER = logging.getLogger(__name__)
@@ -94,7 +95,11 @@ SELECT_TYPES: list[GreeSelectDescription] = [
         options_func=lambda device: [
             mode.name for mode in device.features[HumidityControl].options
         ],
-        value_func=lambda device: device.features[HumidityControl].value.name,
+        value_func=lambda device: (
+            mode.name
+            if (mode := device.features[HumidityControl].value) is not None
+            else None
+        ),
         set_func=_set_humidity_control_mode,
         additional_available_func=lambda device: in_its_modes(
             device.features[HumidityControl]

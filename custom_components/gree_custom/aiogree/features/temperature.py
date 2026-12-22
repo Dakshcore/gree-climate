@@ -7,7 +7,7 @@ other half degree columns. See docs/protocol.md, section Temperature.
 
 import logging
 import math
-from typing import TYPE_CHECKING, Self, override
+from typing import Self, override
 
 from ..api import TARGET_TEMPERATURE_OFFSETS, GreeProp, TemperatureUnits
 from ..helpers import (
@@ -16,10 +16,7 @@ from ..helpers import (
     gree_get_target_temperature_c,
     gree_get_target_temperature_f,
 )
-from .base import Feature
-
-if TYPE_CHECKING:
-    from ..device import GreeDevice
+from .base import WritableFeature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,7 +28,7 @@ HALF_DEGREE_VALUES: dict[GreeProp, int] = {
 }
 
 
-class TemperatureUnit(Feature):
+class TemperatureUnit(WritableFeature[TemperatureUnits]):
     """The unit of temperature of the unit: Celsius or Fahrenheit."""
 
     def __init__(
@@ -81,25 +78,27 @@ class TemperatureUnit(Feature):
         return has_bit or self.changeable_without_bit
 
     @property
-    def value(self) -> TemperatureUnits:
+    @override
+    def value(self) -> TemperatureUnits | None:
         """Return the unit. Celsius when the unit cannot change units."""
-        if self.column is None or not self.changeable:
-            return TemperatureUnits.C
-        return TemperatureUnits(self.state.get(self.column) or TemperatureUnits.C.value)
+        raw = None if self.column is None else self.read(self.column)
+        if raw is None:
+            return None
+        return TemperatureUnits(raw) if self.changeable else TemperatureUnits.C
 
-    def set(self, units: TemperatureUnits) -> None:
-        """Set the unit of temperature."""
-        self.tell_others(units)
+    @override
+    def write(self, value: TemperatureUnits) -> None:
+        """Write the unit of temperature."""
         if self.column is None or not self.changeable:
             _LOGGER.warning(
                 "[%s] The device cannot change its temperature unit",
                 self.device.unique_id,
             )
             return
-        self.state.set(self.column, units)
+        self.state.set(self.column, value)
 
 
-class TargetTemperature(Feature):
+class TargetTemperature(WritableFeature[float]):
     """The target temperature, in the unit of TemperatureUnit."""
 
     def __init__(
@@ -239,11 +238,15 @@ class TargetTemperature(Feature):
     @property
     def step(self) -> float:
         """Return the step of the target temperature, in its unit."""
-        if temperature_unit(self.device) is TemperatureUnits.C and self.half_degrees:
-            return 0.5
-        return 1.0
+        return 0.5 if self.half_degrees and not self._fahrenheit else 1.0
 
     @property
+    def _fahrenheit(self) -> bool:
+        """Return True in Fahrenheit. A unit without a unit column is Celsius."""
+        return self.device.features.value(TemperatureUnit) is TemperatureUnits.F
+
+    @property
+    @override
     def value(self) -> float | None:
         """Return the target temperature in the unit of TemperatureUnit.
 
@@ -256,13 +259,13 @@ class TargetTemperature(Feature):
         if self.column is None:
             return None
 
-        raw = self.state.get(self.column)
+        raw = self.read(self.column)
         if raw is None:
             return None
 
         raw_c = raw + TARGET_TEMPERATURE_OFFSETS.get(self.column, 0)
 
-        if temperature_unit(self.device) == TemperatureUnits.F:
+        if self._fahrenheit:
             bit = 0
             if self.bit_column is not None:
                 bit = self.state.get(self.bit_column) or 0
@@ -271,8 +274,9 @@ class TargetTemperature(Feature):
         half = any(self.state.get(prop) for prop in self._half_degree_props())
         return gree_get_target_temperature_c(raw_c, 1 if half else 0)
 
-    def set(self, value: float) -> None:
-        """Set the target temperature in the unit of TemperatureUnit.
+    @override
+    def write(self, value: float) -> None:
+        """Write the target temperature in the unit of TemperatureUnit.
 
         Celsius goes to the nearest half degree when half_degrees is on, and
         to the nearest whole degree when it is off. Fahrenheit goes to whole
@@ -289,7 +293,7 @@ class TargetTemperature(Feature):
             )
             return
 
-        fahrenheit = temperature_unit(self.device) == TemperatureUnits.F
+        fahrenheit = self._fahrenheit
         if fahrenheit:
             if not value.is_integer():
                 _LOGGER.warning(
@@ -312,22 +316,13 @@ class TargetTemperature(Feature):
             else:
                 props[prop] = 0 if fahrenheit else HALF_DEGREE_VALUES[prop] * bit
         self.state.update(props)
-        self.tell_others(value)
 
+    @override
+    def set(self, value: float) -> None:
+        """Set the target temperature, as a user write."""
+        super().set(value)
         if self.device.features.fan_and_target_ignored:
             _LOGGER.info(
                 "[%s] Temperature set, but being ignored while smart heat or energy saving modes are enabled",
                 self.device.unique_id,
             )
-
-
-def temperature_unit(device: GreeDevice) -> TemperatureUnits:
-    """Return the unit of temperature of a device, Celsius without a unit column."""
-    unit = device.features.get(TemperatureUnit)
-    return TemperatureUnits.C if unit is None else unit.value
-
-
-def target_temperature(device: GreeDevice) -> float | None:
-    """Return the target temperature of a device in its unit, None without one."""
-    target = device.features.get(TargetTemperature)
-    return None if target is None else target.value

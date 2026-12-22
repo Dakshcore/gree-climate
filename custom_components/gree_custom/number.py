@@ -19,8 +19,8 @@ from .aiogree.api import HumidityControlMode, OperationMode, TemperatureUnits
 from .aiogree.const import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
 from .aiogree.device import GreeDevice
 from .aiogree.features.humidity import HumidityControl
-from .aiogree.features.mode import in_its_modes, operation_mode
-from .aiogree.features.temperature import TargetTemperature, temperature_unit
+from .aiogree.features.mode import Mode, in_its_modes
+from .aiogree.features.temperature import TargetTemperature
 from .const import (
     GATTR_FEAT_HUMIDITY,
     GATTR_FEAT_HUMIDITY_TARGET,
@@ -29,6 +29,7 @@ from .const import (
 )
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
+from .helpers import temperature_unit
 from .platform_helpers import supported_descriptions
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,7 +91,7 @@ NUMBER_TYPES: list[GreeNumberDescription] = [
         step_func=lambda device: device.features[TargetTemperature].step,
         # In Auto the controller sets the target of every zone itself
         additional_available_func=lambda device: (
-            operation_mode(device) is not OperationMode.auto
+            device.features.value(Mode) not in (None, OperationMode.auto)
         ),
         value_func=lambda device: device.features[TargetTemperature].value,
         set_func=lambda device, value: device.features[TargetTemperature].set(value),

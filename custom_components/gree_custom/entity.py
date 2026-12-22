@@ -1,7 +1,7 @@
 """Base entity for Gree integration."""
 
 from collections.abc import Callable
-from typing import override
+from typing import Any, override
 
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity import EntityDescription
@@ -84,7 +84,7 @@ class GreeEntityDescription(EntityDescription, frozen_or_thawed=True):
     """Description of a Gree switch."""
 
     # The feature this entity shows or sets. The entity only exists on a unit that has it.
-    feature: type[Feature] | None = None
+    feature: type[Feature[Any]] | None = None
     # Use this to override the feature the user has to configure for this entity
     feature_key_override: str | None = None
     # Use this to conditionally block the entity availability independent of the device availability

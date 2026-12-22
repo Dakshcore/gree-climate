@@ -158,13 +158,15 @@ def _plain(value: Any) -> Any:
 
 
 def _read(device: GreeDevice, kind: type[Feature], name: str, default: Any) -> Any:
-    """Read one value of a feature, or the default of a missing column.
+    """Read one value of a feature, or the default of a missing value.
 
-    A missing feature is a column the unit did not answer. The old device
-    properties gave the same defaults for it, so the pins compare the same.
+    A feature without a value is one the unit did not answer or the user did
+    not configure. The old device properties gave these defaults for it, so
+    the pins compare the same.
     """
     feature = device.features.get(kind)
-    return default if feature is None else getattr(feature, name)
+    value = None if feature is None else getattr(feature, name)
+    return default if value is None else value
 
 
 def snapshot(device: GreeDevice) -> dict[str, Any]:

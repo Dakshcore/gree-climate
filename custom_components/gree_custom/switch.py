@@ -78,7 +78,7 @@ class GreeSwitchDescription(
 
     set_func: Callable[[GreeDevice, GreeCoordinator, bool], None]
     device_class = SwitchDeviceClass.SWITCH
-    value_func: Callable[[GreeDevice, GreeCoordinator], bool]
+    value_func: Callable[[GreeDevice, GreeCoordinator], bool | None]
     updates_device: bool = True
 
 
@@ -114,7 +114,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         translation_key=GATTR_FEAT_SLEEP_MODE,
         additional_available_func=lambda device: in_its_modes(device.features[Sleep]),
         value_func=lambda device, _: (
-            device.features[Sleep].value is not SleepMode.disabled
+            device.features[Sleep].value not in (None, SleepMode.disabled)
         ),
         set_func=lambda device, _, value: device.features[Sleep].set(
             SleepMode.normal if value else SleepMode.disabled
@@ -173,9 +173,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         key=GATTR_FEAT_SENSOR_LIGHT,
         feature=LightSensor,
         translation_key=GATTR_FEAT_SENSOR_LIGHT,
-        additional_available_func=lambda device: (
-            (light := device.features.get(Light)) is not None and light.value
-        ),
+        additional_available_func=lambda device: bool(device.features.value(Light)),
         value_func=lambda device, _: device.features[LightSensor].value,
         set_func=lambda device, _, value: device.features[LightSensor].set(value),
         entity_category=EntityCategory.CONFIG,

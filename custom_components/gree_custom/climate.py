@@ -39,16 +39,12 @@ from .aiogree.api import FanSpeed, HorizontalSwingMode, OperationMode, VerticalS
 from .aiogree.const import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
 from .aiogree.errors import GreeError, GreeTurboUnavailable
 from .aiogree.features.fan import Fan, Quiet, Turbo
-from .aiogree.features.mode import Mode, operation_mode
-from .aiogree.features.power import Power, is_on
+from .aiogree.features.mode import Mode
+from .aiogree.features.power import Power
 from .aiogree.features.sensors import Humidity, OutdoorTemperature, RoomTemperature
 from .aiogree.features.swing import HorizontalSwing, VerticalSwing
 from .aiogree.features.switches import Light, XFan
-from .aiogree.features.temperature import (
-    TargetTemperature,
-    target_temperature,
-    temperature_unit,
-)
+from .aiogree.features.temperature import TargetTemperature
 from .const import (
     ATTR_EXTERNAL_HUMIDITY_SENSOR,
     ATTR_EXTERNAL_TEMPERATURE_SENSOR,
@@ -70,6 +66,7 @@ from .const import (
 )
 from .coordinator import GreeConfigEntry, GreeCoordinator
 from .entity import GreeEntity, GreeEntityDescription
+from .helpers import temperature_unit
 from .setpoint_memory import SetpointMemory, SetpointMemoryData
 
 _LOGGER = logging.getLogger(__name__)
@@ -665,11 +662,11 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
             )
 
         try:
-            self._set_power(True)
+            self.device.features.set(Power, True)
 
             # If Auto Light is enabled, turn the display lights on
             if self.coordinator.feature_auto_light:
-                self._set_light(True)
+                self.device.features.set(Light, True)
 
             await self.coordinator.push_device_status()
 
@@ -697,11 +694,11 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
             )
 
         try:
-            self._set_power(False)
+            self.device.features.set(Power, False)
 
             # If Auto Light is enabled, turn the display lights off
             if self.coordinator.feature_auto_light:
-                self._set_light(False)
+                self.device.features.set(Light, False)
 
             await self.coordinator.push_device_status()
 
@@ -719,35 +716,19 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
         finally:
             await self.coordinator.async_request_refresh()
 
-    def _set_power(self, value: bool) -> None:
-        """Turn the unit on or off, if it has power."""
-        power = self.device.features.get(Power)
-        if power is not None:
-            power.set(value)
-
-    def _set_light(self, value: bool) -> None:
-        """Turn the display on or off, if the unit has one."""
-        light = self.device.features.get(Light)
-        if light is not None:
-            light.set(value)
-
     def _set_target_temperature(self, temperature: float) -> None:
         """Set the target temperature, if the unit has one."""
-        target = self.device.features.get(TargetTemperature)
-        if target is None:
+        if not self.device.features.set(TargetTemperature, temperature):
             _LOGGER.warning(
                 "[%s] The device has no target temperature", self.device.unique_id
             )
-            return
-        target.set(temperature)
 
     def get_hvac_mode(self) -> HVACMode:
         """Convert Gree Operation Modes to HA."""
-        return (
-            HVACMode.OFF
-            if not is_on(self.device)
-            else HVAC_MODES_GREE_TO_HA[operation_mode(self.device)]
-        )
+        features = self.device.features
+        if not features.value(Power):
+            return HVACMode.OFF
+        return HVAC_MODES_GREE_TO_HA[features.value(Mode) or OperationMode.auto]
 
     @override
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
@@ -780,9 +761,7 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
                 new_mode = HVAC_MODES_HA_TO_GREE[hvac_mode]
                 memory = await self._async_setpoint_memory_for(new_mode)
 
-                mode = self.device.features.get(Mode)
-                if mode is not None:
-                    mode.set(new_mode)
+                self.device.features.set(Mode, new_mode)
                 if temperature is not None:
                     self._set_target_temperature(temperature)
                 elif memory is not None and new_mode is not OperationMode.auto:
@@ -791,9 +770,10 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
                     memory.apply(self.device, new_mode)
 
                 # The Auto X-FAN enables that feature if the device is set to a hvac mode that supports X-FAN
-                x_fan = self.device.features.get(XFan)
-                if self.coordinator.feature_auto_xfan and x_fan is not None:
-                    x_fan.set(XFan.modes is None or new_mode in XFan.modes)
+                if self.coordinator.feature_auto_xfan:
+                    self.device.features.set(
+                        XFan, XFan.modes is None or new_mode in XFan.modes
+                    )
 
                 await self.async_turn_on()
 
@@ -827,7 +807,7 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
         poll.
         """
         memory = self.coordinator.setpoint_memory
-        if memory is None or new_mode is operation_mode(self.device):
+        if memory is None or new_mode is self.device.features.value(Mode):
             return None
 
         for coordinator in self.coordinator.zone_coordinators or [self.coordinator]:
@@ -853,24 +833,15 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
 
     def get_fan_mode(self) -> str:
         """Convert Gree Fan Modes to HA. Accounts for the 2 special modes."""
-        if (
-            self._attr_fan_modes
-            and GATTR_FEAT_QUIET_MODE in self._attr_fan_modes
-            and (quiet := self.device.features.get(Quiet)) is not None
-            and quiet.value
-        ):
+        features = self.device.features
+        fan_modes = self._attr_fan_modes or []
+        if GATTR_FEAT_QUIET_MODE in fan_modes and features.value(Quiet):
             return GATTR_FEAT_QUIET_MODE
 
-        if (
-            self._attr_fan_modes
-            and GATTR_FEAT_TURBO in self._attr_fan_modes
-            and (turbo := self.device.features.get(Turbo)) is not None
-            and turbo.value
-        ):
+        if GATTR_FEAT_TURBO in fan_modes and features.value(Turbo):
             return GATTR_FEAT_TURBO
 
-        fan = self.device.features.get(Fan)
-        return (FanSpeed.auto if fan is None else fan.value).name
+        return (features.value(Fan) or FanSpeed.auto).name
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
@@ -888,18 +859,13 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
             )
 
         try:
-            # Only touch the special modes the unit has. Setting one it does not
-            # have logs an error on every fan change (seen: Quiet on the ducted
-            # unit of a zone controller).
+            # A special mode the unit does not have is skipped (seen: Quiet on
+            # the ducted unit of a zone controller).
             features = self.device.features
-            if quiet := features.supported(Quiet):
-                quiet.set(fan_mode == GATTR_FEAT_QUIET_MODE)
-            if turbo := features.supported(Turbo):
-                turbo.set(fan_mode == GATTR_FEAT_TURBO)
-
-            fan = features.get(Fan)
-            if fan_mode not in (GATTR_FEAT_QUIET_MODE, GATTR_FEAT_TURBO) and fan:
-                fan.set(FanSpeed[fan_mode])
+            features.set(Quiet, fan_mode == GATTR_FEAT_QUIET_MODE)
+            features.set(Turbo, fan_mode == GATTR_FEAT_TURBO)
+            if fan_mode not in (GATTR_FEAT_QUIET_MODE, GATTR_FEAT_TURBO):
+                features.set(Fan, FanSpeed[fan_mode])
 
             await self.coordinator.push_device_status()
 
@@ -923,7 +889,8 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
 
     def get_swing_mode(self) -> str:
         """Convert Gree Swing Modes to HA."""
-        return self.device.features[VerticalSwing].value.name
+        swing = self.device.features.value(VerticalSwing)
+        return (swing or VerticalSwingMode.default).name
 
     @override
     async def async_set_swing_mode(self, swing_mode: str) -> None:
@@ -953,7 +920,8 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
 
     def get_swing_horizontal_mode(self) -> str:
         """Convert Gree Swing Horizontal Modes to HA."""
-        return self.device.features[HorizontalSwing].value.name
+        swing = self.device.features.value(HorizontalSwing)
+        return (swing or HorizontalSwingMode.default).name
 
     @override
     async def async_set_swing_horizontal_mode(self, swing_horizontal_mode: str) -> None:
@@ -996,8 +964,7 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
 
         # Gree API always return current temperature in ºC
         # so here we need to convert to the unit of the entity (same as device)
-        room = self.device.features.get(RoomTemperature)
-        room_c = None if room is None else room.value
+        room_c = self.device.features.value(RoomTemperature)
         if self.hass and room_c is not None:
             return TemperatureConverter.convert(
                 float(room_c),
@@ -1012,8 +979,7 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
 
         # Gree API always return temperature in ºC
         # so here we need to convert to the unit of the entity (same as device)
-        outdoor = self.device.features.get(OutdoorTemperature)
-        outdoor_c = None if outdoor is None else outdoor.value
+        outdoor_c = self.device.features.value(OutdoorTemperature)
         if self.hass and outdoor_c is not None:
             return TemperatureConverter.convert(
                 float(outdoor_c),
@@ -1027,8 +993,7 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
         """Return the current humidity of the room."""
 
         # Gree API always return current humidity in %
-        humidity = self.device.features.get(Humidity)
-        value = None if humidity is None else humidity.value
+        value = self.device.features.value(Humidity)
         if value is not None:
             return float(value)
 
@@ -1037,7 +1002,7 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
     def get_current_target_temp(self) -> float | None:
         """Return the current target temperature set on the device."""
         # Device already return in the temperature_units
-        return target_temperature(self.device)
+        return self.device.features.value(TargetTemperature)
 
     @override
     async def async_set_temperature(self, **kwargs: Any) -> None:

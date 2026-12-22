@@ -8,7 +8,8 @@ kinds.py. See docs/architecture.md, section Feature components.
 """
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, ClassVar, Self, TypeVar, override
+import logging
+from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 from ..api import GreeProp, OperationMode
 from ..errors import GreeFeatureUnavailable
@@ -17,9 +18,11 @@ if TYPE_CHECKING:
     from ..device import GreeDevice
     from ..device_state import DeviceState
 
+_LOGGER = logging.getLogger(__name__)
 
-class Feature:
-    """One thing a unit can do or report.
+
+class Feature[T]:
+    """One thing a unit can do or report, with a value of type T.
 
     The columns are settings of the constructor, so a kind of unit can use
     other columns for the same feature. Every feature can be made without
@@ -32,7 +35,7 @@ class Feature:
     modes: ClassVar[tuple[OperationMode, ...] | None] = None
     # Features this one cannot work without. Their columns are polled with it,
     # and it is only offered when the unit has them too.
-    needs: ClassVar[tuple[type[Feature], ...]] = ()
+    needs: ClassVar[tuple[type[Feature[Any]], ...]] = ()
 
     def __init__(self, columns: Sequence[GreeProp] = ()) -> None:
         """Set up the feature with the columns it reads and writes."""
@@ -73,6 +76,19 @@ class Feature:
     def state(self) -> DeviceState:
         """The state of the device this feature belongs to."""
         return self.device.state
+
+    @property
+    def value(self) -> T | None:
+        """The value now, or None when the unit does not have this feature.
+
+        None also covers a feature the user did not configure: its columns are
+        not polled then.
+        """
+        raise NotImplementedError
+
+    def read(self, column: GreeProp) -> int | None:
+        """Return the raw value of a column, or None when the unit has none."""
+        return self.state.get(column) if self.state.supports(column) else None
 
     def adopt(self, previous: Self) -> None:
         """Take over what the same feature of the list before this one learned.
@@ -126,22 +142,54 @@ class Feature:
     def on_status(self, status: Mapping[str, Any]) -> None:
         """Look at a status that was polled or pushed. The default does nothing."""
 
-    def on_user_write(self, source: Feature, value: object) -> None:
+    def on_user_write(self, source: Feature[Any]) -> None:
         """Apply the rules of this feature to a user write of another feature.
 
         A user write of a feature (its set()) calls this on every other feature
-        of the device, in the order of the kind list. A rule writes only the
-        own columns of this feature, through its write(), which tells nobody.
-        So only a user write is passed on, never a write that a rule made. The
-        default has no rules.
+        of the device, in the order of the kind list. The source already has
+        its new value. A rule writes only the own columns of this feature,
+        through its write(), which tells nobody. So only a user write is
+        passed on, never a write that a rule made. The default has no rules.
         """
 
-    def tell_others(self, value: object) -> None:
-        """Pass a user write of this feature on to the other features."""
-        self.device.features.tell_others(self, value)
+
+class WritableFeature[T](Feature[T]):
+    """A feature the user can set."""
+
+    def check(self, value: T) -> None:
+        """Raise when the unit cannot take this value now. The default never does."""
+
+    def set(self, value: T) -> None:
+        """Set the value, as a user write: check it, write it, apply the rules.
+
+        The rules of the other features may turn those off. Their columns go
+        out before the ones of this feature, because a unit may handle a
+        command column by column: it ignores a fan speed that comes before
+        the end of energy saving.
+        """
+        self.check(value)
+        self.write(value)
+        self.device.features.tell_others(self)
+        self.state.send_last(self.columns)
+
+    def write(self, value: T) -> None:
+        """Put the columns for this value in the next command. No checks, no rules."""
+        raise NotImplementedError
+
+    def turn_off_for(self, source: Feature[Any], off: T) -> None:
+        """Write the off value, because of a user write of another feature."""
+        if self.value != off:
+            _LOGGER.info(
+                "[%s] %s turned off because %s was set to %s",
+                self.device.unique_id,
+                type(self).__name__,
+                type(source).__name__,
+                source.value,
+            )
+        self.write(off)
 
 
-class ColumnFeature(Feature):
+class ColumnFeature[T](Feature[T]):
     """A feature that is one column."""
 
     default_column: ClassVar[GreeProp]
@@ -152,39 +200,43 @@ class ColumnFeature(Feature):
         super().__init__([self.column])
 
 
-class OnOffFeature(ColumnFeature):
-    """A feature that is one on/off column: 0 is off, 1 is on, no rules."""
+class WritableColumnFeature[T: int](ColumnFeature[T], WritableFeature[T]):
+    """A feature that is one column, written as the number of the value."""
+
+    @override
+    def write(self, value: T) -> None:
+        """Write the column."""
+        self.state.set(self.column, value)
+
+
+class OnOffFeature(WritableColumnFeature[bool]):
+    """A feature that is one on/off column: 0 is off, any other value is on."""
 
     @property
-    def value(self) -> bool:
+    @override
+    def value(self) -> bool | None:
         """Return True if the feature is on."""
-        return self.state.get_bool(self.column)
-
-    def set(self, value: bool) -> None:
-        """Turn the feature on or off."""
-        self.tell_others(value)
-        self.state.set_bool(self.column, value)
-
-
-F = TypeVar("F", bound=Feature)
+        raw = self.read(self.column)
+        return None if raw is None else bool(raw)
 
 
 class FeatureSet:
     """The features of one device, looked up by their class.
 
-    `get(X)` returns the feature, or None when the unit does not have it.
-    `[X]` returns it or raises GreeFeatureUnavailable. `supported(X)` also
+    `value(X)` and `set(X, value)` read and write a feature that may not be
+    there. `get(X)` returns the feature, or None when the unit does not have
+    it. `[X]` returns it or raises GreeFeatureUnavailable. `supported(X)` also
     needs the user to have configured it. A lookup by a base class also finds
     a subclass.
     """
 
-    def __init__(self, features: Sequence[Feature] = ()) -> None:
+    def __init__(self, features: Sequence[Feature[Any]] = ()) -> None:
         """Keep the features in their order. The order is the order of the rules."""
-        self._features: tuple[Feature, ...] = tuple(features)
+        self._features: tuple[Feature[Any], ...] = tuple(features)
         # True while a user write is passed on. See tell_others.
         self._telling = False
 
-    def __iter__(self) -> Iterator[Feature]:
+    def __iter__(self) -> Iterator[Feature[Any]]:
         """Go over the features in their order."""
         return iter(self._features)
 
@@ -197,20 +249,37 @@ class FeatureSet:
         """List the features, for the debug log."""
         return f"[{', '.join(repr(f) for f in self._features)}]"
 
-    def _find(self, kind: type) -> Feature | None:
+    def _find(self, kind: type) -> Feature[Any] | None:
         return next((f for f in self._features if isinstance(f, kind)), None)
 
-    def get(self, kind: type[F]) -> F | None:
+    def get[F: Feature[Any]](self, kind: type[F]) -> F | None:
         """Return the feature of this class, or None when the unit has none."""
         found = self._find(kind)
         return found if isinstance(found, kind) else None
 
-    def supported(self, kind: type[F]) -> F | None:
+    def supported[F: Feature[Any]](self, kind: type[F]) -> F | None:
         """Return the feature when the unit has it and the user configured it."""
         found = self.get(kind)
         return found if found is not None and found.supported() else None
 
-    def offers(self, kind: type[Feature]) -> bool:
+    def value[T](self, kind: type[Feature[T]]) -> T | None:
+        """Return the value of this feature, or None when the unit has none."""
+        found = self.get(kind)
+        return None if found is None else found.value
+
+    def set[T](self, kind: type[WritableFeature[T]], value: T) -> bool:
+        """Set this feature as a user write, if it is supported.
+
+        Returns False, and does nothing, when the unit does not have the
+        feature or the user did not configure it.
+        """
+        found = self.supported(kind)
+        if found is None:
+            return False
+        found.set(value)
+        return True
+
+    def offers(self, kind: type[Feature[Any]]) -> bool:
         """Return True if this feature can be turned on, see Feature.offered."""
         found = self.get(kind)
         return found is not None and found.offered()
@@ -220,14 +289,14 @@ class FeatureSet:
         """Return True while any feature has overrides_fan_and_target."""
         return any(feature.overrides_fan_and_target for feature in self._features)
 
-    def __getitem__(self, kind: type[F]) -> F:
+    def __getitem__[F: Feature[Any]](self, kind: type[F]) -> F:
         """Return the feature of this class, or raise GreeFeatureUnavailable."""
         found = self._find(kind)
         if not isinstance(found, kind):
             raise GreeFeatureUnavailable(f"The device has no {kind.__name__}")
         return found
 
-    def tell_others(self, source: Feature, value: object) -> None:
+    def tell_others(self, source: Feature[Any]) -> None:
         """Call on_user_write on every feature but the source, in their order.
 
         The guard: while one user write is passed on, a second one is not.
@@ -241,10 +310,10 @@ class FeatureSet:
         try:
             for feature in self._features:
                 if feature is not source:
-                    feature.on_user_write(source, value)
+                    feature.on_user_write(source)
         finally:
             self._telling = False
 
-    def keep(self, keep: Callable[[Feature], bool]) -> FeatureSet:
+    def keep(self, keep: Callable[[Feature[Any]], bool]) -> FeatureSet:
         """Return a new set with the features for which `keep` is True."""
         return FeatureSet([f for f in self._features if keep(f)])

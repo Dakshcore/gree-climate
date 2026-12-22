@@ -1,25 +1,16 @@
 """Power and the beeper."""
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Self, override
+from typing import Self, override
 
 from ..api import GreeProp
-from .base import Feature, OnOffFeature
-
-if TYPE_CHECKING:
-    from ..device import GreeDevice
+from .base import OnOffFeature, WritableFeature
 
 
 class Power(OnOffFeature):
     """Turns the unit on or off. On a zone it opens and closes the damper."""
 
     default_column = GreeProp.POWER
-
-
-def is_on(device: GreeDevice) -> bool:
-    """Return True if a device is on, False for a device without power."""
-    power = device.features.get(Power)
-    return power is not None and power.value
 
 
 # The beeper columns, each with the value that makes the unit beep.
@@ -29,7 +20,7 @@ BEEPER_ON_VALUES: Mapping[GreeProp, int] = {
 }
 
 
-class Beeper(Feature):
+class Beeper(WritableFeature[bool]):
     """The beep on every command. Only written, never read.
 
     The device saves the beeper value when it is sent with other values, but
@@ -51,17 +42,18 @@ class Beeper(Feature):
         self._on = previous._on
 
     @property
+    @override
     def value(self) -> bool:
         """Return True if the unit beeps on a command."""
         return self._on
 
-    def set(self, value: bool) -> None:
-        """Set whether the unit beeps. It is sent with the next command."""
+    @override
+    def write(self, value: bool) -> None:
+        """Keep whether the unit beeps. This alone sends no command."""
         self._on = value
-        self.tell_others(value)
 
-    def write(self) -> None:
-        """Put the setting in the pending values of the next command."""
+    def add_to_command(self) -> None:
+        """Put the setting in the command that is about to be sent."""
         for column, on_value in self.on_values.items():
             if self.state.supports(column):
                 self.state.set(column, on_value if self._on else 1 - on_value)

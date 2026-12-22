@@ -10,21 +10,23 @@ from typing import Any, Self, override
 from aiogree import device as device_module
 from aiogree.api import (
     DeviceType,
+    FanSpeed,
     GreeProp,
     HumidityControlMode,
     OperationMode,
-    TemperatureUnits,
+    SleepMode,
 )
 from aiogree.device import GreeDevice
 from aiogree.errors import GreeError, GreeFeatureUnavailable
-from aiogree.features import KINDS, Feature, FeatureSet, features_for
+from aiogree.features import KINDS, Feature, FeatureSet, WritableFeature, features_for
 from aiogree.features.comfort import AuxiliaryHeat, EnergySaving, Sleep, SmartHeat
-from aiogree.features.fan import Turbo
+from aiogree.features.fan import Fan, Quiet, Turbo
 from aiogree.features.humidity import HumidityControl
-from aiogree.features.mode import in_its_modes, operation_mode
-from aiogree.features.power import is_on
+from aiogree.features.mode import Mode, in_its_modes
+from aiogree.features.power import Beeper, Power
+from aiogree.features.swing import HorizontalSwing, VerticalSwing
 from aiogree.features.switches import Health, Light, LightSensor, XFan
-from aiogree.features.temperature import temperature_unit
+from aiogree.features.temperature import TargetTemperature, TemperatureUnit
 from aiogree.transport_udp import GreeUdpTransport
 import pytest
 
@@ -233,8 +235,8 @@ async def test_the_light_sensor_is_only_offered_with_a_display() -> None:
     assert not features.offers(LightSensor)
 
 
-async def test_the_shared_readers_have_a_value_without_the_feature() -> None:
-    """Every layer reads the same default for a unit that lacks the column."""
+async def test_a_missing_feature_has_no_value_and_cannot_be_set() -> None:
+    """The caller decides what a missing feature means, and needs no check first."""
     fake = FakeGreeDevice(
         unsupported_props={"Pow", "Mod", "TemUn", "TemUnit", "SetTem", "StTem"}
     )
@@ -244,9 +246,116 @@ async def test_the_shared_readers_have_a_value_without_the_feature() -> None:
     finally:
         fake.close()
 
-    assert not is_on(device)
-    assert operation_mode(device) is OperationMode.auto
-    assert temperature_unit(device) is TemperatureUnits.C
+    features = device.features
+    assert features.value(Power) is None
+    assert features.value(Mode) is None
+    assert features.value(TemperatureUnit) is None
+    assert features.value(TargetTemperature) is None
+
+    assert features.set(Power, True) is False
+    assert not device.state.has_pending_updates
+
+
+@pytest.mark.parametrize(
+    "feature",
+    [
+        Power,
+        Mode,
+        Fan,
+        Turbo,
+        Quiet,
+        Sleep,
+        SmartHeat,
+        EnergySaving,
+        AuxiliaryHeat,
+        HumidityControl,
+        VerticalSwing,
+        HorizontalSwing,
+        TargetTemperature,
+        TemperatureUnit,
+        Health,
+    ],
+)
+async def test_a_feature_that_is_not_configured_has_no_value(
+    unit: FakeGreeDevice, feature: type[WritableFeature[Any]]
+) -> None:
+    """The unit answered it, but it is not polled, so its value is not known."""
+    unit.values.update({"Dmod": 0, "Dwet": 5})
+    unused = feature().columns
+    capabilities = [p for p in GreeProp if p not in unused]
+    device = await bound(unit, capabilities=capabilities)
+
+    assert feature in device.features
+    assert device.features.value(feature) is None
+    assert device.features.set(feature, True) is False
+    assert not device.state.has_pending_updates
+
+
+async def test_a_feature_goes_out_after_the_ones_it_turned_off(
+    unit: FakeGreeDevice, gree_logs: Any
+) -> None:
+    """A unit that takes a command column by column must leave energy saving first."""
+    unit.values.update({"Mod": 1, "SvSt": 1, "WdSpd": 0})
+    device = await bound(unit)
+
+    device.features.set(Fan, FanSpeed.high)
+
+    assert list(device.state.pending.items()) == [
+        (GreeProp.FEAT_ENERGY_SAVING, 0),
+        (GreeProp.FAN_SPEED, FanSpeed.high),
+    ]
+    assert any(
+        "EnergySaving turned off because Fan was set to" in line
+        for line in gree_logs.messages()
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "column", "source", "value"),
+    [
+        (OperationMode.cool, "SvSt", Mode, OperationMode.heat),
+        (OperationMode.heat, "StHt", Mode, OperationMode.cool),
+        (OperationMode.heat, "StHt", Sleep, SleepMode.normal),
+        (OperationMode.cool, "Tur", Quiet, True),
+        (OperationMode.cool, "Quiet", Turbo, True),
+    ],
+)
+async def test_the_log_says_which_change_turned_a_feature_off(
+    unit: FakeGreeDevice,
+    gree_logs: Any,
+    mode: OperationMode,
+    column: str,
+    source: type[WritableFeature[Any]],
+    value: Any,
+) -> None:
+    """A user who misses a setting can find in the log what turned it off."""
+    unit.values.update({"Mod": mode, column: 1})
+    device = await bound(unit)
+
+    device.features.set(source, value)
+
+    assert device.state.pending[GreeProp(column)] == 0
+    assert any(
+        f"turned off because {source.__name__} was set to" in line
+        for line in gree_logs.messages()
+    )
+
+
+@pytest.mark.parametrize(("on", "values"), [(True, [0, 1]), (False, [1, 0])])
+def test_each_beeper_column_has_its_own_value_for_on(
+    on: bool, values: list[int]
+) -> None:
+    """The two columns mean the opposite of each other."""
+    device = GreeDevice(name="Study", mac_addr="aabbccddeeff")
+    beeper = device.features[Beeper]
+
+    beeper.set(on)
+    assert not device.state.has_pending_updates
+
+    beeper.add_to_command()
+    assert list(device.state.pending.items()) == list(
+        zip([GreeProp.BEEPER, GreeProp.BEEPER_NEW], values, strict=True)
+    )
 
 
 async def test_humidity_control_turns_off_in_an_unknown_mode(
@@ -323,15 +432,15 @@ class Recorder(Feature):
     def __init__(self, features: FeatureSet | None = None) -> None:
         """Record into a list. With features, pass every write on again."""
         super().__init__()
-        self.heard: list[tuple[type[Feature], object]] = []
+        self.heard: list[type[Feature]] = []
         self.features = features
 
     @override
-    def on_user_write(self, source: Feature, value: object) -> None:
+    def on_user_write(self, source: Feature) -> None:
         """Record the write, and (wrongly) start a second round."""
-        self.heard.append((type(source), value))
+        self.heard.append(type(source))
         if self.features is not None:
-            self.features.tell_others(self, value)
+            self.features.tell_others(self)
 
 
 def test_a_user_write_is_told_to_every_other_feature_in_order() -> None:
@@ -340,10 +449,10 @@ def test_a_user_write_is_told_to_every_other_feature_in_order() -> None:
     source = Answered()
     features = FeatureSet([first, source, second])
 
-    features.tell_others(source, 1)
+    features.tell_others(source)
 
-    assert first.heard == [(Answered, 1)]
-    assert second.heard == [(Answered, 1)]
+    assert first.heard == [Answered]
+    assert second.heard == [Answered]
 
 
 def test_a_rule_does_not_start_a_second_round() -> None:
@@ -352,10 +461,10 @@ def test_a_rule_does_not_start_a_second_round() -> None:
     features = FeatureSet([loud, quiet, source])
     loud.features = features
 
-    features.tell_others(source, 1)
+    features.tell_others(source)
 
-    assert loud.heard == [(Answered, 1)]
-    assert quiet.heard == [(Answered, 1)]
+    assert loud.heard == [Answered]
+    assert quiet.heard == [Answered]
 
 
 @pytest.mark.parametrize("kind", list(DeviceType))

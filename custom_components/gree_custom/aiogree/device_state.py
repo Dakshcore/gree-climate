@@ -121,6 +121,12 @@ class DeviceState:
         for prop, value in values.items():
             self.set(prop, value)
 
+    def send_last(self, props: Iterable[GreeProp]) -> None:
+        """Move pending values to the end of the command, in this order."""
+        for prop in props:
+            if prop in self._pending:
+                self._pending[prop] = self._pending.pop(prop)
+
     def clear_pending(self) -> None:
         """Clear the pending state."""
         self._pending.clear()

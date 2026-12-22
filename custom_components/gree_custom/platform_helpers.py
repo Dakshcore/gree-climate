@@ -29,7 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 T = TypeVar("T", bound=GreeEntityDescription)
 
 
-def _polled_columns(feature: type[Feature]) -> set[GreeProp]:
+def _polled_columns(feature: type[Feature[Any]]) -> set[GreeProp]:
     """Return the columns to poll for a feature, with those of the ones it needs.
 
     The kind of unit is not known before the bind, so these are the default

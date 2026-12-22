@@ -1,7 +1,6 @@
 """Humidity control (Dmod) with its target humidity (Dwet)."""
 
 from collections.abc import Mapping
-import logging
 from typing import Any, override
 
 from ..api import GreeProp, HumidityControlMode, OperationMode
@@ -13,10 +12,8 @@ from ..errors import (
     GreeSmartDryUnavailable,
 )
 from ..helpers import gree_get_target_humidity_p, gree_get_target_humidity_prop_from_p
-from .base import Feature
-from .mode import Mode, in_its_modes, operation_mode
-
-_LOGGER = logging.getLogger(__name__)
+from .base import Feature, WritableFeature
+from .mode import Mode, in_its_modes
 
 # The humidity control modes that only one operation mode has.
 _ONLY_IN: Mapping[HumidityControlMode, OperationMode] = {
@@ -25,7 +22,7 @@ _ONLY_IN: Mapping[HumidityControlMode, OperationMode] = {
 }
 
 
-class HumidityControl(Feature):
+class HumidityControl(WritableFeature[HumidityControlMode]):
     """Humidity control in Cool and Dry, with a target in target dry.
 
     The target humidity is kept per mode. Turning humidity control off sends
@@ -67,15 +64,16 @@ class HumidityControl(Feature):
             state.remove(self.target_column)
 
     @property
-    def value(self) -> HumidityControlMode:
+    @override
+    def value(self) -> HumidityControlMode | None:
         """Return the current humidity control mode."""
-        # HumidityControlMode.target_dry is 0 and disabled is 15, so a missing
-        # value has to be told apart from a real 0. Falling back with "or" would
-        # read every target_dry device as disabled.
-        raw_value = self.state.get(self.mode_column)
-        if raw_value is None:
-            return HumidityControlMode.disabled
-        return HumidityControlMode(raw_value)
+        # target_dry is 0 and disabled is 15, so test for None, not with "or".
+        raw_value = self.read(self.mode_column)
+        return None if raw_value is None else HumidityControlMode(raw_value)
+
+    @property
+    def _unit_mode(self) -> OperationMode | None:
+        return self.device.features.value(Mode)
 
     @property
     def options(self) -> list[HumidityControlMode]:
@@ -86,17 +84,18 @@ class HumidityControl(Feature):
         """
         if not in_its_modes(self):
             return list(HumidityControlMode)
-        unit_mode = operation_mode(self.device)
+        unit_mode = self._unit_mode
         return [
             m for m in HumidityControlMode if _ONLY_IN.get(m, unit_mode) is unit_mode
         ]
 
-    def check(self, mode: HumidityControlMode) -> None:
+    @override
+    def check(self, value: HumidityControlMode) -> None:
         """Refuse a mode outside its operation modes. Disabled is always allowed.
 
         Smart dry is only available in Cool, continuous dry only in Dry.
         """
-        if mode is HumidityControlMode.disabled:
+        if value is HumidityControlMode.disabled:
             return
 
         if not in_its_modes(self):
@@ -104,10 +103,10 @@ class HumidityControl(Feature):
                 "Humidity Control is only available in Cool and Dry modes"
             )
 
-        if mode in self.options:
+        if value in self.options:
             return
 
-        if mode is HumidityControlMode.smart_dry:
+        if value is HumidityControlMode.smart_dry:
             raise GreeSmartDryUnavailable(
                 "Smart Dry is only available in Cool operation mode"
             )
@@ -116,31 +115,24 @@ class HumidityControl(Feature):
             "Continuous Dry is only available in Dry operation mode"
         )
 
-    def set(self, mode: HumidityControlMode) -> None:
-        """Set the mode, as a user write."""
-        self.check(mode)
-        self.tell_others(mode)
-        self.write(mode)
+    @override
+    def on_user_write(self, source: Feature[Any]) -> None:
+        """Turn humidity control off when the mode changes."""
+        if isinstance(source, Mode) and self.value not in (
+            None,
+            HumidityControlMode.disabled,
+        ):
+            self.turn_off_for(source, HumidityControlMode.disabled)
 
     @override
-    def on_user_write(self, source: Feature, value: object) -> None:
-        """Turn humidity control off when the mode changes."""
-        if isinstance(source, Mode) and self.value != HumidityControlMode.disabled:
-            _LOGGER.info(
-                "[%s] Humidity control disabled due to operation mode change to %s",
-                self.device.unique_id,
-                value,
-            )
-            self.write(HumidityControlMode.disabled)
-
-    def write(self, mode: HumidityControlMode) -> None:
+    def write(self, value: HumidityControlMode) -> None:
         """Write the mode and the target that goes with it."""
         # Sending the same mode again would reset Dwet to the lowest value and
         # lose the target of the user. A caller that restores a state does this.
-        if mode is self.value:
+        if value is self.value:
             return
 
-        match mode:
+        match value:
             case HumidityControlMode.disabled:
                 target = 0
 
@@ -153,13 +145,13 @@ class HumidityControl(Feature):
                 low, high = self.target_range
                 target = gree_get_target_humidity_prop_from_p(low, low, high)
 
-        self.state.update({self.mode_column: mode.value, self.target_column: target})
+        self.state.update({self.mode_column: value, self.target_column: target})
 
     @property
-    def target(self) -> int:
+    def target(self) -> int | None:
         """Return the current target humidity in percent."""
-        raw_value: int | None = self.state.get(self.target_column, 0)
-        return gree_get_target_humidity_p(raw_value or 0)
+        raw_value = self.read(self.target_column)
+        return None if raw_value is None else gree_get_target_humidity_p(raw_value)
 
     def set_target(self, humidity_target_percentage: int) -> None:
         """Set the target humidity percentage (in multiples of 5).
@@ -175,18 +167,18 @@ class HumidityControl(Feature):
             humidity_target_percentage, *self.target_range
         )
         self.state.set(self.target_column, target)
-        self._remember_target(operation_mode(self.device), target)
+        self._remember_target(self._unit_mode, target)
 
     @property
     def target_range(self) -> tuple[int, int]:
         """Return the lowest and highest target percentage of the current mode."""
-        if operation_mode(self.device) == OperationMode.cool:
+        if self._unit_mode is OperationMode.cool:
             return MIN_HUM_COOL_P, MAX_HUM_COOL_P
         return MIN_HUM_DRY_P, MAX_HUM_DRY_P
 
-    def _remember_target(self, mode: OperationMode, raw_value: int) -> None:
+    def _remember_target(self, mode: OperationMode | None, raw_value: int) -> None:
         """Keep the raw Dwet of target_dry for Cool or Dry."""
-        if mode in self.modes:
+        if mode is not None and mode in self.modes:
             self._targets[mode] = raw_value
 
     @override
@@ -208,7 +200,7 @@ class HumidityControl(Feature):
             return
 
         try:
-            mode = operation_mode(self.device)
+            mode = self._unit_mode
         except ValueError:
             # An unknown mode must not make the poll fail.
             return
@@ -222,6 +214,7 @@ class HumidityControl(Feature):
         mode, or the lowest value of the mode when there is none.
         """
         low, high = self.target_range
-        raw_value = self._targets.get(operation_mode(self.device))
+        mode = self._unit_mode
+        raw_value = None if mode is None else self._targets.get(mode)
         percentage = low if raw_value is None else gree_get_target_humidity_p(raw_value)
         return gree_get_target_humidity_prop_from_p(percentage, low, high)

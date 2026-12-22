@@ -1,16 +1,13 @@
 """The operation mode: auto, cool, dry, fan, heat."""
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import Any, override
 
 from ..api import GreeProp, OperationMode
-from .base import ColumnFeature, Feature
-
-if TYPE_CHECKING:
-    from ..device import GreeDevice
+from .base import Feature, WritableColumnFeature
 
 
-class Mode(ColumnFeature):
+class Mode(WritableColumnFeature[OperationMode]):
     """The operation mode, with a read table and a write table per kind.
 
     Without tables the raw value is the OperationMode value. The units of a
@@ -41,37 +38,30 @@ class Mode(ColumnFeature):
         self.write_table = write_table
 
     @property
-    def value(self) -> OperationMode:
+    @override
+    def value(self) -> OperationMode | None:
         """Return the current operation mode."""
-        raw = self.state.get(self.column)
+        raw = self.read(self.column)
+        if raw is None:
+            return None
         if self.read_table is not None:
-            return self.read_table.get(raw or 0, OperationMode.auto)
-        return OperationMode(raw or OperationMode.auto.value)
+            return self.read_table.get(raw, OperationMode.auto)
+        return OperationMode(raw)
 
-    def set(self, mode: OperationMode) -> None:
-        """Set the mode, as a user write.
-
-        The other features apply their rules first: humidity control, energy
-        saving, smart heat and, on a zone controller, turbo turn off in a mode
-        that does not have them.
-        """
-        self.tell_others(mode)
-        self.write(mode)
-
-    def write(self, mode: OperationMode) -> None:
+    @override
+    def write(self, value: OperationMode) -> None:
         """Write the mode column."""
-        if self.write_table is not None:
-            self.state.set(self.column, self.write_table[mode])
-            return
-        self.state.set(self.column, mode)
+        self.state.set(
+            self.column,
+            value if self.write_table is None else self.write_table[value],
+        )
 
 
-def operation_mode(device: GreeDevice) -> OperationMode:
-    """Return the operation mode of a device, Auto for a device without a mode."""
-    mode = device.features.get(Mode)
-    return OperationMode.auto if mode is None else mode.value
+def in_its_modes(feature: Feature[Any]) -> bool:
+    """Return True if the unit has this feature in its current operation mode.
 
-
-def in_its_modes(feature: Feature) -> bool:
-    """Return True if the unit has this feature in its current operation mode."""
-    return feature.modes is None or operation_mode(feature.device) in feature.modes
+    A unit without a mode counts as Auto.
+    """
+    if feature.modes is None:
+        return True
+    return (feature.device.features.value(Mode) or OperationMode.auto) in feature.modes

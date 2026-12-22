@@ -17,11 +17,11 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from .aiogree.api import OperationMode
 from .aiogree.device import GreeDevice
 from .aiogree.errors import GreeBindingError, GreeConnectionError
-from .aiogree.features.mode import operation_mode
-from .aiogree.features.power import is_on
+from .aiogree.features.mode import Mode
+from .aiogree.features.power import Power
 from .aiogree.features.sensors import CompressorFrequency, RoomTemperature
 from .aiogree.features.switches import Light, XFan
-from .aiogree.features.temperature import target_temperature, temperature_unit
+from .aiogree.features.temperature import TargetTemperature
 from .const import (
     CONF_DEVICE_OPTIONS,
     CONF_FEATURES,
@@ -30,7 +30,7 @@ from .const import (
     GATTR_COMPRESSOR_RUNNING,
     UNITS_GREE_TO_HA,
 )
-from .helpers import try_find_new_ip
+from .helpers import temperature_unit, try_find_new_ip
 from .setpoint_memory import SetpointMemory
 
 _LOGGER = logging.getLogger(__name__)
@@ -261,12 +261,11 @@ class GreeCoordinator(DataUpdateCoordinator[None]):
         this is never True: no warning is better than a false one.
         """
         device = self.device
-        if not is_on(device):
+        if not device.features.value(Power):
             return False
 
-        room = device.features.get(RoomTemperature)
-        room_c = None if room is None else room.value
-        target = target_temperature(device)
+        room_c = device.features.value(RoomTemperature)
+        target = device.features.value(TargetTemperature)
         if room_c is None or target is None:
             return False
 
@@ -275,7 +274,7 @@ class GreeCoordinator(DataUpdateCoordinator[None]):
             UNITS_GREE_TO_HA[temperature_unit(device)],
             UnitOfTemperature.CELSIUS,
         )
-        mode = operation_mode(device)
+        mode = device.features.value(Mode)
         if mode == OperationMode.cool:
             return room_c - target_c >= COMPRESSOR_CHECK_DELTA_C
         if mode == OperationMode.heat:
@@ -373,10 +372,10 @@ class GreeCoordinator(DataUpdateCoordinator[None]):
         if not value:
             return
 
-        light = self.device.features.get(Light)
-        desired_light = is_on(self.device)
-        if light is not None and light.value != desired_light:
-            light.set(desired_light)
+        features = self.device.features
+        desired_light = bool(features.value(Power))
+        if features.value(Light) is (not desired_light):
+            features.set(Light, desired_light)
             self.hass.async_create_task(self._push_status_and_refresh())
 
     @property
@@ -393,13 +392,9 @@ class GreeCoordinator(DataUpdateCoordinator[None]):
         if not value:
             return
 
-        x_fan = self.device.features.get(XFan)
-        if (
-            operation_mode(self.device) == OperationMode.cool
-            and x_fan is not None
-            and not x_fan.value
-        ):
-            x_fan.set(True)
+        features = self.device.features
+        if features.value(Mode) is OperationMode.cool and features.value(XFan) is False:
+            features.set(XFan, True)
             self.hass.async_create_task(self._push_status_and_refresh())
 
     async def _push_status_and_refresh(self) -> None:

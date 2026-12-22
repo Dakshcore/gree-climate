@@ -486,7 +486,7 @@ class GreeDevice:
         # along with every command. See Beeper.
         beeper = self._features.get(Beeper)
         if beeper is not None:
-            beeper.write()
+            beeper.add_to_command()
 
         sent = dict(self._state.pending)
         try:
@@ -656,8 +656,7 @@ class GreeDevice:
             "fw": self.firmware_version,
             "is_bound": self._api.bound,
             "is_available": self._api.available,
-            "beeper": (beeper := self._features.get(Beeper)) is not None
-            and beeper.value,
+            "beeper": bool(self._features.value(Beeper)),
             "encryption": str(self._api.encryption_version),
             "key": redact_str(self._api.encryption_key),
         }
